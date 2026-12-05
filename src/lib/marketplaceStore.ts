@@ -3,6 +3,7 @@ import {
   arrayRemove,
   arrayUnion,
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -33,19 +34,31 @@ export interface NoteItem {
   profiles?: { name: string };
 }
 
+export interface ChatMessage {
+  sender_id: string;
+  text: string;
+  created_at: string;
+}
+
 export interface ChatItem {
   id: string;
   listing_id: string;
+  listing_title?: string;
   buyer_id: string;
   seller_id: string;
+  buyer_name?: string;
+  seller_name?: string;
+  participants?: string[];
   other_user?: { name: string; avatar_url: string };
   last_message?: string;
+  messages?: ChatMessage[];
   updated_at: string;
 }
 
 const LISTINGS_STORAGE_KEY = 'unimart_listings_v1';
 const NOTES_STORAGE_KEY = 'unimart_notes_v1';
 const PROFILES_STORAGE_KEY = 'unimart_profiles_v1';
+const CHATS_STORAGE_KEY = 'unimart_chats_v1';
 const SAVED_PREFIX = 'unimart_saved_v1_';
 
 let firestoreUnavailable = !isFirebaseConfigured;
@@ -352,6 +365,40 @@ export async function createListingItem(input: {
   return newListing;
 }
 
+export async function deleteListingItem(listingId: string, userId: string): Promise<void> {
+  if (!userId) {
+    throw new Error('You must be signed in to delete a listing.');
+  }
+
+  if (!firestoreUnavailable) {
+    try {
+      const ref = doc(db, 'listings', listingId);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        if (snap.data()?.user_id !== userId) {
+          throw new Error('Only the product lister can delete this listing.');
+        }
+        await deleteDoc(ref);
+      }
+    } catch (err: any) {
+      if (err?.message?.includes('Only the product lister')) throw err;
+      handleFirestoreError(err, 'deleteListingItem');
+    }
+  }
+
+  const existing = readStorage<Listing[]>(LISTINGS_STORAGE_KEY, seedListings);
+  const target = existing.find((item) => item.id === listingId);
+  if (target && target.user_id !== userId) {
+    throw new Error('Only the product lister can delete this listing.');
+  }
+  if (target) {
+    writeStorage(
+      LISTINGS_STORAGE_KEY,
+      existing.filter((item) => item.id !== listingId)
+    );
+  }
+}
+
 // ============================================================================
 // Saved Wishlist (stored on profiles/{uid}.saved_listing_ids + local cache)
 // ============================================================================
@@ -524,18 +571,117 @@ export async function incrementNoteDownloads(noteId: string, currentDownloads: n
 // Chats (Firestore collection: chats/{chatId})
 // ============================================================================
 
+function formatChatForUser(chat: ChatItem, userId: string): ChatItem {
+  const otherName =
+    chat.buyer_id === userId
+      ? chat.seller_name || chat.other_user?.name || 'Campus Seller'
+      : chat.buyer_name || chat.other_user?.name || 'Campus Buyer';
+  return {
+    ...chat,
+    other_user: { name: otherName, avatar_url: '' },
+  };
+}
+
 export async function getUserChats(userId: string): Promise<ChatItem[]> {
   if (!firestoreUnavailable) {
     try {
       const q = query(collection(db, 'chats'), where('participants', 'array-contains', userId));
       const snap = await getDocs(q);
-      return snap.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<ChatItem, 'id'>),
-      }));
+      const remoteChats = snap.docs.map((d) =>
+        formatChatForUser({ id: d.id, ...(d.data() as Omit<ChatItem, 'id'>) }, userId)
+      );
+      return remoteChats.sort(
+        (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
+      );
     } catch (err) {
       handleFirestoreError(err, 'getUserChats');
     }
   }
-  return [];
+
+  const localChats = readStorage<ChatItem[]>(CHATS_STORAGE_KEY, () => []);
+  return localChats
+    .filter((c) => c.buyer_id === userId || c.seller_id === userId || c.participants?.includes(userId))
+    .map((c) => formatChatForUser(c, userId))
+    .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
+}
+
+export async function startOrOpenChat(input: {
+  buyerId: string;
+  buyerName: string;
+  sellerId: string;
+  sellerName: string;
+  listingId: string;
+  listingTitle: string;
+}): Promise<ChatItem> {
+  const existingChats = await getUserChats(input.buyerId);
+  const existing = existingChats.find(
+    (c) => c.listing_id === input.listingId && c.seller_id === input.sellerId
+  );
+  if (existing) return existing;
+
+  const payload: Omit<ChatItem, 'id'> = {
+    listing_id: input.listingId,
+    listing_title: input.listingTitle,
+    buyer_id: input.buyerId,
+    seller_id: input.sellerId,
+    buyer_name: input.buyerName,
+    seller_name: input.sellerName,
+    participants: [input.buyerId, input.sellerId],
+    last_message: '',
+    messages: [],
+    updated_at: new Date().toISOString(),
+  };
+
+  if (!firestoreUnavailable) {
+    try {
+      const docRef = await addDoc(collection(db, 'chats'), payload);
+      return formatChatForUser({ id: docRef.id, ...payload }, input.buyerId);
+    } catch (err) {
+      handleFirestoreError(err, 'startOrOpenChat');
+    }
+  }
+
+  const newChat: ChatItem = { id: generateId('chat'), ...payload };
+  const allLocal = readStorage<ChatItem[]>(CHATS_STORAGE_KEY, () => []);
+  writeStorage(CHATS_STORAGE_KEY, [newChat, ...allLocal]);
+  return formatChatForUser(newChat, input.buyerId);
+}
+
+export async function sendChatMessage(
+  chatId: string,
+  senderId: string,
+  text: string
+): Promise<ChatMessage> {
+  const message: ChatMessage = {
+    sender_id: senderId,
+    text: text.trim(),
+    created_at: new Date().toISOString(),
+  };
+
+  if (!firestoreUnavailable) {
+    try {
+      await updateDoc(doc(db, 'chats', chatId), {
+        messages: arrayUnion(message),
+        last_message: message.text,
+        updated_at: message.created_at,
+      });
+      return message;
+    } catch (err) {
+      handleFirestoreError(err, 'sendChatMessage');
+    }
+  }
+
+  const allLocal = readStorage<ChatItem[]>(CHATS_STORAGE_KEY, () => []);
+  const updated = allLocal.map((c) =>
+    c.id === chatId
+      ? {
+          ...c,
+          messages: [...(c.messages || []), message],
+          last_message: message.text,
+          updated_at: message.created_at,
+        }
+      : c
+  );
+  writeStorage(CHATS_STORAGE_KEY, updated);
+  return message;
 }

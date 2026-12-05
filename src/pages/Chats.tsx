@@ -1,71 +1,70 @@
 import { useState, useEffect } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
-import { getUserChats, type ChatItem as Chat } from '@/lib/marketplaceStore';
-import { ArrowLeft, Loader2, Send, ShieldCheck } from 'lucide-react';
+import { getUserChats, sendChatMessage, type ChatItem as Chat } from '@/lib/marketplaceStore';
+import { ArrowLeft, Loader2, MessageSquare, Send, ShieldCheck } from 'lucide-react';
+import { toast } from 'sonner';
 
 export default function Chats() {
   const { session } = useAuth();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const initialChatId = searchParams.get('chatId');
+
   const [chats, setChats] = useState<Chat[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedChat, setSelectedChat] = useState<Chat | null>(null);
   const [messageText, setMessageText] = useState('');
-  const [messages, setMessages] = useState<Array<{ sender: 'me' | 'them'; text: string; time: string }>>([
-    { sender: 'them', text: 'Hey! Is this textbook or gear still available on campus?', time: '2:15 PM' },
-    { sender: 'me', text: 'Yes, it is! I have it with me in the library right now.', time: '2:17 PM' },
-    { sender: 'them', text: 'Awesome, can we meet near the central canteen entrance in 15 mins?', time: '2:18 PM' }
-  ]);
-
-  const mockChats: Chat[] = [
-    {
-      id: 'mock-1',
-      listing_id: 'mock-listing-1',
-      buyer_id: 'buyer',
-      seller_id: 'seller',
-      other_user: { name: 'Aarav Patel', avatar_url: '' },
-      last_message: 'Awesome, can we meet near the central canteen entrance in 15 mins?',
-      updated_at: new Date().toISOString()
-    },
-    {
-      id: 'mock-2',
-      listing_id: 'mock-listing-2',
-      buyer_id: 'buyer',
-      seller_id: 'seller',
-      other_user: { name: 'Ananya Sharma', avatar_url: '' },
-      last_message: 'Thanks for lending the scientific calculator!',
-      updated_at: new Date(Date.now() - 86400000).toISOString()
-    }
-  ];
+  const [sending, setSending] = useState(false);
 
   useEffect(() => {
     if (session?.user.id) fetchChats();
     else {
-      setChats(mockChats);
+      setChats([]);
       setLoading(false);
     }
-  }, [session]);
+  }, [session?.user.id]);
 
   const fetchChats = async () => {
     if (!session?.user.id) return;
     setLoading(true);
     try {
       const data = await getUserChats(session.user.id);
-      setChats(data.length > 0 ? data : mockChats);
+      setChats(data);
+      if (initialChatId) {
+        const matched = data.find((c) => c.id === initialChatId);
+        if (matched) setSelectedChat(matched);
+      }
     } catch (error) {
       console.error('Error fetching chats:', error);
-      setChats(mockChats);
+      setChats([]);
     } finally {
       setLoading(false);
     }
   };
 
-  const handleSendMessage = (e: React.FormEvent) => {
+  const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!messageText.trim()) return;
-    setMessages(prev => [
-      ...prev,
-      { sender: 'me', text: messageText.trim(), time: 'Just now' }
-    ]);
-    setMessageText('');
+    if (!messageText.trim() || !selectedChat || !session?.user.id || sending) return;
+
+    const text = messageText.trim();
+    setSending(true);
+    try {
+      const sent = await sendChatMessage(selectedChat.id, session.user.id, text);
+      const updatedChat: Chat = {
+        ...selectedChat,
+        messages: [...(selectedChat.messages || []), sent],
+        last_message: sent.text,
+        updated_at: sent.created_at,
+      };
+      setSelectedChat(updatedChat);
+      setChats((prev) => prev.map((c) => (c.id === updatedChat.id ? updatedChat : c)));
+      setMessageText('');
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to send message');
+    } finally {
+      setSending(false);
+    }
   };
 
   if (loading) {
@@ -77,6 +76,8 @@ export default function Chats() {
   }
 
   if (selectedChat) {
+    const threadMessages = selectedChat.messages || [];
+
     return (
       <div className="max-w-3xl mx-auto luxury-surface rounded-3xl p-5 flex flex-col h-[calc(100vh-12rem)] min-h-[500px]">
         {/* Chat Header */}
@@ -97,9 +98,8 @@ export default function Chats() {
                 <h2 className="font-semibold text-white text-sm tracking-tight">{selectedChat.other_user?.name || 'Campus Peer'}</h2>
                 <ShieldCheck className="w-3.5 h-3.5 text-zinc-300" />
               </div>
-              <p className="text-[11px] text-emerald-400 font-mono flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                Active on campus
+              <p className="text-[11px] text-zinc-400 font-mono truncate max-w-[240px]">
+                {selectedChat.listing_title || 'Verified Campus Student'}
               </p>
             </div>
           </div>
@@ -113,25 +113,34 @@ export default function Chats() {
             </span>
           </div>
 
-          {messages.map((msg, idx) => (
-            <div 
-              key={idx} 
-              className={`flex ${msg.sender === 'me' ? 'justify-end' : 'justify-start'}`}
-            >
-              <div 
-                className={`max-w-[78%] px-4 py-2.5 rounded-2xl text-xs leading-relaxed tracking-tight ${
-                  msg.sender === 'me' 
-                    ? 'bg-gradient-to-b from-white to-zinc-100 text-black font-medium rounded-tr-sm shadow-sm' 
-                    : 'luxury-surface text-zinc-200 rounded-tl-sm border border-white/[0.08]'
-                }`}
-              >
-                <p>{msg.text}</p>
-                <span className={`block font-mono text-[9px] mt-1 tabular-nums ${msg.sender === 'me' ? 'text-zinc-600 text-right' : 'text-zinc-500'}`}>
-                  {msg.time}
-                </span>
-              </div>
-            </div>
-          ))}
+          {threadMessages.length === 0 ? (
+            <p className="text-center text-xs text-zinc-500 py-10">
+              No messages in this conversation yet. Send a message below to coordinate a campus meetup.
+            </p>
+          ) : (
+            threadMessages.map((msg, idx) => {
+              const isMe = msg.sender_id === session?.user.id;
+              return (
+                <div 
+                  key={idx} 
+                  className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}
+                >
+                  <div 
+                    className={`max-w-[78%] px-4 py-2.5 rounded-2xl text-xs leading-relaxed tracking-tight ${
+                      isMe 
+                        ? 'bg-gradient-to-b from-white to-zinc-100 text-black font-medium rounded-tr-sm shadow-sm' 
+                        : 'luxury-surface text-zinc-200 rounded-tl-sm border border-white/[0.08]'
+                    }`}
+                  >
+                    <p>{msg.text}</p>
+                    <span className={`block font-mono text-[9px] mt-1 tabular-nums ${isMe ? 'text-zinc-600 text-right' : 'text-zinc-500'}`}>
+                      {new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                  </div>
+                </div>
+              );
+            })
+          )}
         </div>
 
         {/* Message Input */}
@@ -145,7 +154,8 @@ export default function Chats() {
           />
           <button 
             type="submit" 
-            className="luxury-btn-white px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 shrink-0"
+            disabled={sending || !messageText.trim()}
+            className="luxury-btn-white px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 shrink-0 disabled:opacity-50"
           >
             <span>Send</span>
             <Send className="w-3.5 h-3.5" />
@@ -163,36 +173,56 @@ export default function Chats() {
         <p className="text-xs text-zinc-400 mt-1 tracking-tight">Coordinate direct campus hand-offs and negotiate listings.</p>
       </div>
 
-      <div className="luxury-surface rounded-3xl p-5 space-y-3">
-        {chats.map(chat => (
-          <button 
-            key={chat.id}
-            onClick={() => setSelectedChat(chat)}
-            className="w-full luxury-surface-interactive p-4 rounded-2xl flex items-center gap-4 text-left group"
+      {chats.length > 0 ? (
+        <div className="luxury-surface rounded-3xl p-5 space-y-3">
+          {chats.map(chat => (
+            <button 
+              key={chat.id}
+              onClick={() => setSelectedChat(chat)}
+              className="w-full luxury-surface-interactive p-4 rounded-2xl flex items-center gap-4 text-left group"
+            >
+              <div className="relative">
+                <div className="w-12 h-12 rounded-xl bg-gradient-to-b from-white to-zinc-200 text-black flex items-center justify-center text-sm font-bold shadow-sm">
+                  {chat.other_user?.name.charAt(0) || 'U'}
+                </div>
+                <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-emerald-500 border-2 border-black rounded-full" />
+              </div>
+              
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between mb-1">
+                  <h3 className="font-semibold text-sm text-white truncate tracking-tight group-hover:text-zinc-300 transition-colors">
+                    {chat.other_user?.name || 'Campus Student'}
+                  </h3>
+                  <span className="font-mono text-[10px] text-zinc-500 tabular-nums">
+                    {new Date(chat.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                </div>
+                <p className="text-xs text-zinc-400 truncate tracking-tight">
+                  {chat.last_message || chat.listing_title || 'Start the conversation...'}
+                </p>
+              </div>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="luxury-surface rounded-3xl p-12 text-center space-y-4">
+          <div className="w-12 h-12 rounded-2xl luxury-inset-sm flex items-center justify-center mx-auto text-zinc-500">
+            <MessageSquare className="w-6 h-6" />
+          </div>
+          <div>
+            <h2 className="text-base font-semibold text-white">No messages yet</h2>
+            <p className="text-xs text-zinc-400 max-w-sm mx-auto mt-1">
+              Open any item in the marketplace and click <strong>Message Seller</strong> to start a conversation.
+            </p>
+          </div>
+          <button
+            onClick={() => navigate('/')}
+            className="luxury-btn-white px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-2"
           >
-            <div className="relative">
-              <div className="w-12 h-12 rounded-xl bg-gradient-to-b from-white to-zinc-200 text-black flex items-center justify-center text-sm font-bold shadow-sm">
-                {chat.other_user?.name.charAt(0) || 'U'}
-              </div>
-              <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-emerald-500 border-2 border-black rounded-full" />
-            </div>
-            
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center justify-between mb-1">
-                <h3 className="font-semibold text-sm text-white truncate tracking-tight group-hover:text-zinc-300 transition-colors">
-                  {chat.other_user?.name || 'Campus Student'}
-                </h3>
-                <span className="font-mono text-[10px] text-zinc-500 tabular-nums">
-                  {new Date(chat.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                </span>
-              </div>
-              <p className="text-xs text-zinc-400 truncate tracking-tight">
-                {chat.last_message || 'Start the conversation...'}
-              </p>
-            </div>
+            Browse Marketplace
           </button>
-        ))}
-      </div>
+        </div>
+      )}
 
     </div>
   );

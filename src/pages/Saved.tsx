@@ -72,7 +72,13 @@ export default function Saved() {
           ) : savedListings.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
               {savedListings.map(listing => (
-                <ListingCard key={listing.id} listing={listing} />
+                <ListingCard
+                  key={listing.id}
+                  listing={listing}
+                  onDeleted={(deletedId) =>
+                    setSavedListings(prev => prev.filter(item => item.id !== deletedId))
+                  }
+                />
               ))}
             </div>
           ) : (

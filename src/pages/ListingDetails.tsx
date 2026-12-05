@@ -1,9 +1,15 @@
 import { useParams, useNavigate } from 'react-router-dom';
-import { Heart, MapPin, ArrowLeft, MessageCircle, AlertTriangle, Loader2, ShieldCheck, Tag, Calendar } from 'lucide-react';
+import { Heart, MapPin, ArrowLeft, MessageCircle, AlertTriangle, Loader2, ShieldCheck, Tag, Calendar, Trash2 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
-import { getListingById, isListingSavedLocally, toggleSavedListing } from '@/lib/marketplaceStore';
+import {
+  deleteListingItem,
+  getListingById,
+  isListingSavedLocally,
+  startOrOpenChat,
+  toggleSavedListing,
+} from '@/lib/marketplaceStore';
 import type { Listing } from '@/types/database.types';
 
 export default function ListingDetails() {
@@ -13,6 +19,9 @@ export default function ListingDetails() {
   const [listing, setListing] = useState<Listing | null>(null);
   const [loading, setLoading] = useState(true);
   const [isSaved, setIsSaved] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const isOwner = Boolean(session?.user.id && listing?.user_id === session.user.id);
 
   useEffect(() => {
     if (id) {
@@ -61,11 +70,11 @@ export default function ListingDetails() {
 
   return (
     <div className="max-w-4xl mx-auto space-y-6 pb-20">
-      
+
       {/* Navigation Breadcrumb */}
       <div>
-        <button 
-          onClick={() => navigate(-1)} 
+        <button
+          onClick={() => navigate(-1)}
           className="luxury-pill px-3 py-1.5 rounded-xl text-xs font-medium text-zinc-400 hover:text-white inline-flex items-center gap-1.5 transition-all"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
@@ -74,14 +83,14 @@ export default function ListingDetails() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-start">
-        
+
         {/* Left Column: Image Preview Card */}
         <div className="luxury-surface rounded-3xl p-3 space-y-3">
           <div className="relative aspect-square w-full rounded-2xl overflow-hidden luxury-inset-sm bg-black/60 flex items-center justify-center">
             {listing.image_url ? (
-              <img 
-                src={listing.image_url} 
-                alt={listing.title} 
+              <img
+                src={listing.image_url}
+                alt={listing.title}
                 className="w-full h-full object-cover"
               />
             ) : (
@@ -102,15 +111,15 @@ export default function ListingDetails() {
 
         {/* Right Column: Details & Actions */}
         <div className="luxury-surface rounded-3xl p-6 sm:p-8 space-y-6">
-          
+
           {/* Header & Wishlist Button */}
           <div>
             <div className="flex items-start justify-between gap-4">
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white leading-tight">
                 {listing.title}
               </h1>
-              
-              <button 
+
+              <button
                 onClick={async () => {
                   const userId = session?.user.id || 'guest';
                   const savedNow = await toggleSavedListing(userId, listing.id);
@@ -196,21 +205,65 @@ export default function ListingDetails() {
             </div>
 
             <div className="flex gap-2.5 pt-1">
-              <button 
-                onClick={() => navigate('/chats')}
-                className="flex-1 luxury-btn-white py-3 rounded-2xl text-xs font-semibold flex items-center justify-center gap-2"
-              >
-                <MessageCircle className="w-4 h-4 stroke-[2.5]" />
-                <span>Message Seller</span>
-              </button>
-              <button 
-                onClick={() => toast.success('Report submitted for campus moderation.')}
-                className="w-11 h-11 rounded-2xl luxury-pill flex items-center justify-center text-zinc-400 hover:text-red-400 transition-colors shrink-0"
-                title="Report Listing"
-                aria-label="Report"
-              >
-                <AlertTriangle className="w-4 h-4" />
-              </button>
+              {isOwner ? (
+                <button 
+                  onClick={async () => {
+                    if (!session?.user.id) return;
+                    if (!window.confirm(`Delete "${listing.title}" from UniMart?`)) return;
+                    setDeleting(true);
+                    try {
+                      await deleteListingItem(listing.id, session.user.id);
+                      toast.success('Listing deleted');
+                      navigate('/');
+                    } catch (err: any) {
+                      toast.error(err?.message || 'Failed to delete listing');
+                    } finally {
+                      setDeleting(false);
+                    }
+                  }}
+                  disabled={deleting}
+                  className="flex-1 py-3 rounded-2xl text-xs font-semibold flex items-center justify-center gap-2 bg-red-500/15 text-red-400 border border-red-500/30 hover:bg-red-500/25 transition-colors disabled:opacity-50"
+                >
+                  {deleting ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Trash2 className="w-4 h-4" />
+                  )}
+                  <span>{deleting ? 'Deleting...' : 'Delete Listing'}</span>
+                </button>
+              ) : (
+                <>
+                  <button 
+                    onClick={async () => {
+                      if (!session?.user.id) {
+                        toast.error('Please sign in to message the seller.');
+                        return;
+                      }
+                      const chat = await startOrOpenChat({
+                        buyerId: session.user.id,
+                        buyerName: session.user.displayName || session.user.email?.split('@')[0] || 'Campus Buyer',
+                        sellerId: listing.user_id,
+                        sellerName,
+                        listingId: listing.id,
+                        listingTitle: listing.title,
+                      });
+                      navigate(`/chats?chatId=${encodeURIComponent(chat.id)}`);
+                    }}
+                    className="flex-1 luxury-btn-white py-3 rounded-2xl text-xs font-semibold flex items-center justify-center gap-2"
+                  >
+                    <MessageCircle className="w-4 h-4 stroke-[2.5]" />
+                    <span>Message Seller</span>
+                  </button>
+                  <button 
+                    onClick={() => toast.success('Report submitted for campus moderation.')}
+                    className="w-11 h-11 rounded-2xl luxury-pill flex items-center justify-center text-zinc-400 hover:text-red-400 transition-colors shrink-0"
+                    title="Report Listing"
+                    aria-label="Report"
+                  >
+                    <AlertTriangle className="w-4 h-4" />
+                  </button>
+                </>
+              )}
             </div>
 
           </div>

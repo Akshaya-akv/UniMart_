@@ -1,15 +1,23 @@
-import { Heart, ArrowUpRight, Book, Laptop, Sparkles, ShieldCheck, Tag } from 'lucide-react';
+import { Heart, ArrowUpRight, Book, Laptop, Sparkles, ShieldCheck, Tag, Trash2 } from 'lucide-react';
 import type { Listing } from '@/types/database.types';
 import { Link } from 'react-router-dom';
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
-import { isListingSavedLocally, toggleSavedListing } from '@/lib/marketplaceStore';
+import { deleteListingItem, isListingSavedLocally, toggleSavedListing } from '@/lib/marketplaceStore';
 import { toast } from 'sonner';
 
-export function ListingCard({ listing }: { listing: Listing }) {
+export function ListingCard({
+  listing,
+  onDeleted,
+}: {
+  listing: Listing;
+  onDeleted?: (id: string) => void;
+}) {
   const { session } = useAuth();
   const userId = session?.user.id || 'guest';
+  const isOwner = Boolean(session?.user.id && listing.user_id === session.user.id);
   const [isSaved, setIsSaved] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     setIsSaved(isListingSavedLocally(userId, listing.id));
@@ -66,19 +74,47 @@ export function ListingCard({ listing }: { listing: Listing }) {
           {getTypeBadge()}
         </div>
 
-        <button 
-          onClick={async (e) => {
-            e.preventDefault();
-            const savedNow = await toggleSavedListing(userId, listing.id);
-            setIsSaved(savedNow);
-            toast.success(savedNow ? 'Saved to wishlist' : 'Removed from wishlist');
-          }}
-          className="w-7 h-7 rounded-full luxury-pill flex items-center justify-center text-zinc-400 hover:text-rose-400 transition-colors"
-          title={isSaved ? "Saved to wishlist" : "Save to wishlist"}
-          aria-label={isSaved ? "Saved" : "Save"}
-        >
-          <Heart className={`w-3.5 h-3.5 transition-transform active:scale-125 ${isSaved ? 'fill-rose-500 text-rose-500' : ''}`} />
-        </button>
+        <div className="flex items-center gap-1.5">
+          {isOwner && (
+            <button
+              onClick={async (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (deleting) return;
+                if (!window.confirm(`Delete "${listing.title}" from UniMart?`)) return;
+                setDeleting(true);
+                try {
+                  await deleteListingItem(listing.id, userId);
+                  toast.success('Listing deleted');
+                  onDeleted?.(listing.id);
+                } catch (err: any) {
+                  toast.error(err?.message || 'Failed to delete listing');
+                } finally {
+                  setDeleting(false);
+                }
+              }}
+              disabled={deleting}
+              className="w-7 h-7 rounded-full luxury-pill flex items-center justify-center text-zinc-400 hover:text-red-400 transition-colors disabled:opacity-50"
+              title="Delete your listing"
+              aria-label="Delete listing"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <button 
+            onClick={async (e) => {
+              e.preventDefault();
+              const savedNow = await toggleSavedListing(userId, listing.id);
+              setIsSaved(savedNow);
+              toast.success(savedNow ? 'Saved to wishlist' : 'Removed from wishlist');
+            }}
+            className="w-7 h-7 rounded-full luxury-pill flex items-center justify-center text-zinc-400 hover:text-rose-400 transition-colors"
+            title={isSaved ? "Saved to wishlist" : "Save to wishlist"}
+            aria-label={isSaved ? "Saved" : "Save"}
+          >
+            <Heart className={`w-3.5 h-3.5 transition-transform active:scale-125 ${isSaved ? 'fill-rose-500 text-rose-500' : ''}`} />
+          </button>
+        </div>
       </div>
 
       {/* Image Container with Luxury Dark Backdrop */}
