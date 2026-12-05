@@ -1,11 +1,11 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { 
-  auth, 
+import {
+  auth,
   googleProvider,
-  signInWithPopup, 
-  signInWithEmailAndPassword, 
-  createUserWithEmailAndPassword, 
-  firebaseSignOut, 
+  signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  firebaseSignOut,
   onAuthStateChanged,
   updateProfile,
   sendEmailVerification,
@@ -59,8 +59,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
+    let resolved = false;
+    const fallbackTimer = window.setTimeout(() => {
+      if (!resolved) setLoading(false);
+    }, 2000);
+
     // Pure Firebase Auth state listener
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      resolved = true;
+      window.clearTimeout(fallbackTimer);
+
       if (fbUser) {
         const userEmail = (fbUser.email || '').toLowerCase().trim();
         const expectedDomain = collegeDomain.toLowerCase();
@@ -88,26 +96,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         setUser(appUser);
         setSession({ user: appUser });
+        setLoading(false);
 
-        // Synchronize student profile into Cloud Firestore (profiles/{uid})
-        try {
-          await upsertUserProfile({
-            id: fbUser.uid,
-            name: appUser.displayName || 'Campus Student',
-            email: fbUser.email,
-            college_verified: true,
-          });
-        } catch (syncErr) {
+        // Sync profile in the background so session load is never blocked
+        void upsertUserProfile({
+          id: fbUser.uid,
+          name: appUser.displayName || 'Campus Student',
+          email: fbUser.email,
+          college_verified: true,
+        }).catch((syncErr) => {
           console.warn('Profiles sync:', syncErr);
-        }
+        });
       } else {
         setUser(null);
         setSession(null);
+        setLoading(false);
       }
-      setLoading(false);
     });
 
-    return () => unsubscribe();
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      unsubscribe();
+    };
   }, [collegeDomain]);
 
   // Pure Firebase Email & Mandatory Password Registration
@@ -126,7 +136,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // 1. Create account directly via Firebase Authentication
     const cred = await createUserWithEmailAndPassword(auth, trimmedEmail, password);
     const displayName = name.trim() || trimmedEmail.split('@')[0];
-    
+
     // 2. Update Firebase user profile
     if (name.trim()) {
       try {
@@ -136,17 +146,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
 
-    // 3. Synchronize user profile into Cloud Firestore (profiles/{uid})
-    try {
-      await upsertUserProfile({
-        id: cred.user.uid,
-        name: displayName,
-        email: trimmedEmail,
-        college_verified: true,
-      });
-    } catch (profileErr) {
+    // 3. Synchronize user profile in background so account creation returns immediately
+    void upsertUserProfile({
+      id: cred.user.uid,
+      name: displayName,
+      email: trimmedEmail,
+      college_verified: true,
+    }).catch((profileErr) => {
       console.warn('Profile sync:', profileErr);
-    }
+    });
 
     // 4. Update local user state immediately
     const appUser: AppUser = {
@@ -215,16 +223,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   return (
-    <AuthContext.Provider 
-      value={{ 
-        session, 
-        user, 
+    <AuthContext.Provider
+      value={{
+        session,
+        user,
         loading,
-        signOut, 
-        signInWithEmail, 
-        signUpWithEmail, 
-        signInWithGoogle, 
-        sendPasswordReset, 
+        signOut,
+        signInWithEmail,
+        signUpWithEmail,
+        signInWithGoogle,
+        sendPasswordReset,
         collegeDomain,
         isFirebaseReady: isFirebaseConfigured
       }}

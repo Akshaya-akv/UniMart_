@@ -63,6 +63,24 @@ const SAVED_PREFIX = 'unimart_saved_v1_';
 
 let firestoreUnavailable = !isFirebaseConfigured;
 
+async function withFirestoreTimeout<T>(promise: Promise<T>, timeoutMs = 2500): Promise<T> {
+  let timer: number | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = window.setTimeout(() => {
+          const err = new Error('Firestore request timed out');
+          (err as any).code = 'unavailable';
+          reject(err);
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) window.clearTimeout(timer);
+  }
+}
+
 function handleFirestoreError(err: unknown, context: string): void {
   const code =
     err && typeof err === 'object' && 'code' in err
@@ -204,14 +222,16 @@ export async function upsertUserProfile(input: {
 
   if (!firestoreUnavailable) {
     try {
-      await setDoc(
-        doc(db, 'profiles', input.id),
-        {
-          ...profileData,
-          updated_at: new Date().toISOString(),
-          ...(prev ? {} : { created_at: new Date().toISOString() }),
-        },
-        { merge: true }
+      await withFirestoreTimeout(
+        setDoc(
+          doc(db, 'profiles', input.id),
+          {
+            ...profileData,
+            updated_at: new Date().toISOString(),
+            ...(prev ? {} : { created_at: new Date().toISOString() }),
+          },
+          { merge: true }
+        )
       );
     } catch (err) {
       handleFirestoreError(err, 'upsertUserProfile');
@@ -224,7 +244,7 @@ export async function upsertUserProfile(input: {
 export async function getProfileById(userId: string): Promise<Profile | null> {
   if (!firestoreUnavailable) {
     try {
-      const snap = await getDoc(doc(db, 'profiles', userId));
+      const snap = await withFirestoreTimeout(getDoc(doc(db, 'profiles', userId)));
       if (snap.exists()) {
         return { id: snap.id, ...(snap.data() as Omit<Profile, 'id'>) };
       }
@@ -252,7 +272,7 @@ export async function getActiveListings(filters?: {
   if (!firestoreUnavailable) {
     try {
       const q = query(collection(db, 'listings'), orderBy('created_at', 'desc'));
-      const snap = await getDocs(q);
+      const snap = await withFirestoreTimeout(getDocs(q));
       const remoteItems = snap.docs.map((d) => ({
         id: d.id,
         ...(d.data() as Omit<Listing, 'id'>),
@@ -298,7 +318,7 @@ export async function getActiveListings(filters?: {
 export async function getListingById(id: string): Promise<Listing | null> {
   if (!firestoreUnavailable) {
     try {
-      const snap = await getDoc(doc(db, 'listings', id));
+      const snap = await withFirestoreTimeout(getDoc(doc(db, 'listings', id)));
       if (snap.exists()) {
         return { id: snap.id, ...(snap.data() as Omit<Listing, 'id'>) };
       }
@@ -349,7 +369,7 @@ export async function createListingItem(input: {
 
   if (!firestoreUnavailable) {
     try {
-      const docRef = await addDoc(collection(db, 'listings'), basePayload);
+      const docRef = await withFirestoreTimeout(addDoc(collection(db, 'listings'), basePayload));
       return { id: docRef.id, ...basePayload };
     } catch (err) {
       handleFirestoreError(err, 'createListingItem');
@@ -373,12 +393,12 @@ export async function deleteListingItem(listingId: string, userId: string): Prom
   if (!firestoreUnavailable) {
     try {
       const ref = doc(db, 'listings', listingId);
-      const snap = await getDoc(ref);
+      const snap = await withFirestoreTimeout(getDoc(ref));
       if (snap.exists()) {
         if (snap.data()?.user_id !== userId) {
           throw new Error('Only the product lister can delete this listing.');
         }
-        await deleteDoc(ref);
+        await withFirestoreTimeout(deleteDoc(ref));
       }
     } catch (err: any) {
       if (err?.message?.includes('Only the product lister')) throw err;
@@ -419,12 +439,14 @@ export async function toggleSavedListing(userId: string, listingId: string): Pro
 
   if (!firestoreUnavailable && userId !== 'guest') {
     try {
-      await setDoc(
-        doc(db, 'profiles', userId),
-        {
-          saved_listing_ids: exists ? arrayRemove(listingId) : arrayUnion(listingId),
-        },
-        { merge: true }
+      await withFirestoreTimeout(
+        setDoc(
+          doc(db, 'profiles', userId),
+          {
+            saved_listing_ids: exists ? arrayRemove(listingId) : arrayUnion(listingId),
+          },
+          { merge: true }
+        )
       );
     } catch (err) {
       handleFirestoreError(err, 'toggleSavedListing');
@@ -439,7 +461,7 @@ export async function getSavedListings(userId: string): Promise<Listing[]> {
 
   if (!firestoreUnavailable && userId !== 'guest') {
     try {
-      const snap = await getDoc(doc(db, 'profiles', userId));
+      const snap = await withFirestoreTimeout(getDoc(doc(db, 'profiles', userId)));
       if (snap.exists()) {
         const remoteIds = snap.data()?.saved_listing_ids;
         if (Array.isArray(remoteIds)) {
@@ -467,7 +489,7 @@ export async function getNotesList(search?: string): Promise<NoteItem[]> {
   if (!firestoreUnavailable) {
     try {
       const q = query(collection(db, 'notes'), orderBy('upvotes', 'desc'));
-      const snap = await getDocs(q);
+      const snap = await withFirestoreTimeout(getDocs(q));
       items = snap.docs.map((d) => ({
         id: d.id,
         ...(d.data() as Omit<NoteItem, 'id'>),
@@ -522,7 +544,7 @@ export async function createNoteItem(input: {
 
   if (!firestoreUnavailable) {
     try {
-      const docRef = await addDoc(collection(db, 'notes'), payload);
+      const docRef = await withFirestoreTimeout(addDoc(collection(db, 'notes'), payload));
       return { id: docRef.id, ...payload };
     } catch (err) {
       handleFirestoreError(err, 'createNoteItem');
@@ -538,7 +560,7 @@ export async function createNoteItem(input: {
 export async function upvoteNoteItem(noteId: string, currentUpvotes: number): Promise<void> {
   if (!firestoreUnavailable) {
     try {
-      await updateDoc(doc(db, 'notes', noteId), { upvotes: increment(1) });
+      await withFirestoreTimeout(updateDoc(doc(db, 'notes', noteId), { upvotes: increment(1) }));
       return;
     } catch (err) {
       handleFirestoreError(err, 'upvoteNoteItem');
@@ -554,7 +576,7 @@ export async function upvoteNoteItem(noteId: string, currentUpvotes: number): Pr
 export async function incrementNoteDownloads(noteId: string, currentDownloads: number): Promise<void> {
   if (!firestoreUnavailable) {
     try {
-      await updateDoc(doc(db, 'notes', noteId), { downloads: increment(1) });
+      await withFirestoreTimeout(updateDoc(doc(db, 'notes', noteId), { downloads: increment(1) }));
       return;
     } catch (err) {
       handleFirestoreError(err, 'incrementNoteDownloads');
@@ -586,7 +608,7 @@ export async function getUserChats(userId: string): Promise<ChatItem[]> {
   if (!firestoreUnavailable) {
     try {
       const q = query(collection(db, 'chats'), where('participants', 'array-contains', userId));
-      const snap = await getDocs(q);
+      const snap = await withFirestoreTimeout(getDocs(q));
       const remoteChats = snap.docs.map((d) =>
         formatChatForUser({ id: d.id, ...(d.data() as Omit<ChatItem, 'id'>) }, userId)
       );
@@ -634,7 +656,7 @@ export async function startOrOpenChat(input: {
 
   if (!firestoreUnavailable) {
     try {
-      const docRef = await addDoc(collection(db, 'chats'), payload);
+      const docRef = await withFirestoreTimeout(addDoc(collection(db, 'chats'), payload));
       return formatChatForUser({ id: docRef.id, ...payload }, input.buyerId);
     } catch (err) {
       handleFirestoreError(err, 'startOrOpenChat');
@@ -660,11 +682,13 @@ export async function sendChatMessage(
 
   if (!firestoreUnavailable) {
     try {
-      await updateDoc(doc(db, 'chats', chatId), {
-        messages: arrayUnion(message),
-        last_message: message.text,
-        updated_at: message.created_at,
-      });
+      await withFirestoreTimeout(
+        updateDoc(doc(db, 'chats', chatId), {
+          messages: arrayUnion(message),
+          last_message: message.text,
+          updated_at: message.created_at,
+        })
+      );
       return message;
     } catch (err) {
       handleFirestoreError(err, 'sendChatMessage');
