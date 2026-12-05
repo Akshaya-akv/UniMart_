@@ -56,6 +56,11 @@ export default defineConfig(({ mode }) => ({
     outlookOtpDevPlugin(mode),
     VitePWA({
       registerType: 'autoUpdate',
+      workbox: {
+        cleanupOutdatedCaches: true,
+        skipWaiting: true,
+        clientsClaim: true,
+      },
       includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'masked-icon.svg'],
       manifest: {
         name: 'UniMart Campus Marketplace',
