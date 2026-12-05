@@ -9,9 +9,9 @@ function outlookOtpDevPlugin(mode: string): Plugin {
   return {
     name: 'outlook-otp-dev-api',
     configureServer(server) {
-      const env = loadEnv(mode, process.cwd(), '');
       server.middlewares.use(async (req, res, next) => {
-        if (req.url !== '/api/send-otp' && req.url !== '/api/verify-otp') {
+        const urlPath = (req.url || '').split('?')[0];
+        if (urlPath !== '/api/send-otp' && urlPath !== '/api/verify-otp') {
           return next();
         }
         if (req.method !== 'POST') {
@@ -21,6 +21,9 @@ function outlookOtpDevPlugin(mode: string): Plugin {
           return;
         }
 
+        // Reload .env on each API request so .env edits take effect without server restart
+        const env = loadEnv(mode, process.cwd(), '');
+
         let raw = '';
         req.on('data', (chunk) => {
           raw += chunk;
@@ -29,7 +32,7 @@ function outlookOtpDevPlugin(mode: string): Plugin {
           try {
             const body = raw ? JSON.parse(raw) : {};
             const result =
-              req.url === '/api/send-otp'
+              urlPath === '/api/send-otp'
                 ? await handleSendOtp(body, env)
                 : handleVerifyOtp(body, env);
 

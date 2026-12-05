@@ -55,22 +55,31 @@ export async function handleSendOtp(
     },
   });
 
-  await transporter.sendMail({
-    from: `"UniMart Campus Exchange" <${smtpFrom}>`,
+  const info = await transporter.sendMail({
+    from: `"UniMart" <${smtpFrom}>`,
     to: email,
-    subject: `UniMart Verification Code: ${otp}`,
-    text: `Hi ${name},\n\nYour 6-digit UniMart verification code is: ${otp}\n\nThis code expires in 10 minutes. Do not share it with anyone.\n\n- UniMart Campus Exchange`,
+    subject: `${otp} is your UniMart verification code`,
+    text: `Hi ${name},\n\nYour 6-digit UniMart verification code is: ${otp}\n\nThis code expires in 10 minutes. Do not share it with anyone.\n\n- UniMart`,
     html: `
-      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 480px; margin: 0 auto; background: #09090b; color: #ffffff; padding: 32px; border-radius: 16px; border: 1px solid #27272a;">
-        <h2 style="margin: 0 0 8px; font-size: 20px; letter-spacing: -0.02em;">UniMart Verification Code</h2>
-        <p style="margin: 0 0 24px; color: #a1a1aa; font-size: 14px;">Hi ${name}, enter this 6-digit code to verify your institutional Outlook email and create your account:</p>
-        <div style="background: #18181b; border: 1px solid #3f3f46; border-radius: 12px; padding: 20px; text-align: center; margin-bottom: 24px;">
-          <span style="font-family: monospace; font-size: 32px; font-weight: 700; letter-spacing: 8px; color: #34d399;">${otp}</span>
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 480px; margin: 0 auto; background: #ffffff; color: #18181b; padding: 28px; border-radius: 12px; border: 1px solid #e4e4e7;">
+        <h2 style="margin: 0 0 8px; font-size: 18px; color: #09090b;">UniMart Verification Code</h2>
+        <p style="margin: 0 0 20px; color: #52525b; font-size: 14px;">Hi ${name}, enter this 6-digit code to verify your institutional email and complete your registration:</p>
+        <div style="background: #f4f4f5; border: 1px solid #d4d4d8; border-radius: 10px; padding: 16px; text-align: center; margin-bottom: 20px;">
+          <span style="font-family: monospace; font-size: 28px; font-weight: 700; letter-spacing: 6px; color: #09090b;">${otp}</span>
         </div>
-        <p style="margin: 0; color: #71717a; font-size: 12px;">This code expires in 10 minutes. If you didn't request this, you can safely ignore this email.</p>
+        <p style="margin: 0; color: #71717a; font-size: 12px;">This code expires in 10 minutes. If you did not request this, you can safely ignore this email.</p>
       </div>
     `,
   });
+
+  if (info.rejected && info.rejected.length > 0) {
+    return {
+      status: 502,
+      data: {
+        error: `Recipient mail server rejected delivery to ${email}.`,
+      },
+    };
+  }
 
   return {
     status: 200,
@@ -87,12 +96,14 @@ export default async function handler(req: Req, res: Res) {
   }
 
   try {
-    const result = await handleSendOtp(req.body || {});
+    const parsedBody =
+      typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+    const result = await handleSendOtp(parsedBody);
     return res.status(result.status).json(result.data);
   } catch (err: any) {
     console.error('Outlook OTP send error:', err);
     return res.status(500).json({
-      error: err?.message || 'Failed to send OTP via Outlook SMTP.',
+      error: err?.message || 'Failed to send OTP email.',
     });
   }
 }

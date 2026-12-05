@@ -164,9 +164,16 @@ export default function Login() {
         body: JSON.stringify({ email: cleanEmail, name: name.trim() }),
       });
 
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to send 6-digit OTP to Outlook.');
+      const rawText = await res.text();
+      let data: any = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        throw new Error(`API returned non-JSON response (HTTP ${res.status}). Check /api/send-otp configuration.`);
+      }
+
+      if (!res.ok || !data.challengeToken) {
+        throw new Error(data.error || `Failed to send 6-digit OTP to Outlook (HTTP ${res.status}).`);
       }
 
       setChallengeToken(data.challengeToken);
@@ -203,7 +210,14 @@ export default function Login() {
         }),
       });
 
-      const verifyData = await verifyRes.json().catch(() => ({}));
+      const verifyRaw = await verifyRes.text();
+      let verifyData: any = {};
+      try {
+        verifyData = verifyRaw ? JSON.parse(verifyRaw) : {};
+      } catch {
+        throw new Error(`Verification API returned non-JSON response (HTTP ${verifyRes.status}).`);
+      }
+
       if (!verifyRes.ok || !verifyData.verified) {
         throw new Error(verifyData.error || 'Invalid or expired 6-digit OTP.');
       }
@@ -493,6 +507,9 @@ export default function Login() {
                       Enter the 6-digit OTP sent to your Outlook inbox:
                       <br />
                       <span className="font-mono text-zinc-200 font-semibold">{email}</span>
+                    </p>
+                    <p className="text-[11px] text-amber-400/90">
+                      Not in Focused Inbox? Check Outlook&apos;s <strong>Other</strong> tab or <strong>Junk Email</strong> folder.
                     </p>
                   </div>
 

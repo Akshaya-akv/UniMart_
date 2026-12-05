@@ -38,7 +38,9 @@ export default async function handler(req: Req, res: Res) {
   }
 
   try {
-    const result = handleVerifyOtp(req.body || {});
+    const parsedBody =
+      typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+    const result = handleVerifyOtp(parsedBody);
     return res.status(result.status).json(result.data);
   } catch (err: any) {
     console.error('Outlook OTP verify error:', err);
