@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Search as SearchIcon, Loader2, X, SlidersHorizontal } from 'lucide-react';
 import { CATEGORIES } from '@/lib/mockData';
 import { ListingCard } from '@/components/listings/ListingCard';
-import { supabase } from '@/lib/supabase';
+import { getActiveListings } from '@/lib/marketplaceStore';
 import type { Listing } from '@/types/database.types';
 
 export default function Search() {
@@ -35,26 +35,13 @@ export default function Search() {
   const fetchListings = async () => {
     setLoading(true);
     try {
-      let queryBuilder = supabase
-        .from('listings')
-        .select(`*, profiles(name, college_verified)`)
-        .eq('status', 'active');
-
-      if (debouncedQuery) {
-        queryBuilder = queryBuilder.ilike('title', `%${debouncedQuery}%`);
-      }
-
-      if (activeFilter) {
-        if (['sell', 'lend', 'free'].includes(activeFilter)) {
-          queryBuilder = queryBuilder.eq('type', activeFilter);
-        } else {
-          queryBuilder = queryBuilder.eq('category_id', activeFilter);
-        }
-      }
-
-      const { data, error } = await queryBuilder;
-      if (error) throw error;
-      setListings(data as Listing[] || []);
+      const isType = activeFilter && ['sell', 'lend', 'free'].includes(activeFilter);
+      const data = await getActiveListings({
+        search: debouncedQuery || undefined,
+        type: isType ? activeFilter : undefined,
+        category: activeFilter && !isType ? activeFilter : undefined,
+      });
+      setListings(data);
     } catch (error) {
       console.error('Error fetching search results:', error);
     } finally {

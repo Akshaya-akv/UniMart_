@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { supabase } from '@/lib/supabase';
+import { getActiveListings, getProfileById } from '@/lib/marketplaceStore';
 import { LogOut, Star, ShieldCheck, Leaf, Loader2, Package } from 'lucide-react';
 import { ListingCard } from '@/components/listings/ListingCard';
 import type { Listing, Profile as ProfileType } from '@/types/database.types';
@@ -16,15 +16,16 @@ export default function Profile() {
   }, [user]);
 
   const fetchProfileData = async () => {
+    if (!user?.id) return;
     setLoading(true);
     try {
-      const [profileRes, listingsRes] = await Promise.all([
-        supabase.from('profiles').select('*').eq('id', user?.id).single(),
-        supabase.from('listings').select('*, profiles(name, college_verified)').eq('user_id', user?.id)
+      const [profileData, listingsData] = await Promise.all([
+        getProfileById(user.id),
+        getActiveListings({ userId: user.id }),
       ]);
 
-      if (profileRes.data) setProfile(profileRes.data);
-      if (listingsRes.data) setMyListings(listingsRes.data as Listing[]);
+      setProfile(profileData);
+      setMyListings(listingsData);
     } catch (error) {
       console.error('Error fetching profile:', error);
     } finally {

@@ -1,10 +1,19 @@
 import { Heart, ArrowUpRight, Book, Laptop, Sparkles, ShieldCheck, Tag } from 'lucide-react';
 import type { Listing } from '@/types/database.types';
 import { Link } from 'react-router-dom';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { useAuth } from '@/contexts/AuthContext';
+import { isListingSavedLocally, toggleSavedListing } from '@/lib/marketplaceStore';
+import { toast } from 'sonner';
 
 export function ListingCard({ listing }: { listing: Listing }) {
+  const { session } = useAuth();
+  const userId = session?.user.id || 'guest';
   const [isSaved, setIsSaved] = useState(false);
+
+  useEffect(() => {
+    setIsSaved(isListingSavedLocally(userId, listing.id));
+  }, [userId, listing.id]);
   const sellerName = listing.profiles?.name || 'Campus Student';
   const isVerified = listing.profiles?.college_verified || false;
 
@@ -58,9 +67,11 @@ export function ListingCard({ listing }: { listing: Listing }) {
         </div>
 
         <button 
-          onClick={(e) => {
+          onClick={async (e) => {
             e.preventDefault();
-            setIsSaved(!isSaved);
+            const savedNow = await toggleSavedListing(userId, listing.id);
+            setIsSaved(savedNow);
+            toast.success(savedNow ? 'Saved to wishlist' : 'Removed from wishlist');
           }}
           className="w-7 h-7 rounded-full luxury-pill flex items-center justify-center text-zinc-400 hover:text-rose-400 transition-colors"
           title={isSaved ? "Saved to wishlist" : "Save to wishlist"}

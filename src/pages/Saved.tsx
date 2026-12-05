@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { ListingCard } from '@/components/listings/ListingCard';
 import { Plus, Bookmark, Loader2 } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
+import { getSavedListings } from '@/lib/marketplaceStore';
 import { useAuth } from '@/contexts/AuthContext';
 import type { Listing } from '@/types/database.types';
 
@@ -17,19 +17,10 @@ export default function Saved() {
   }, [session]);
 
   const fetchSaved = async () => {
+    if (!session?.user.id) return;
     setLoading(true);
     try {
-      const { data, error } = await supabase
-        .from('saved_listings')
-        .select(`
-          listing_id,
-          listings (*, profiles(name, college_verified))
-        `)
-        .eq('user_id', session?.user.id);
-        
-      if (error) throw error;
-      
-      const listings = (data?.map(item => item.listings) as unknown) as Listing[] || [];
+      const listings = await getSavedListings(session.user.id);
       setSavedListings(listings);
     } catch (error) {
       console.error('Error fetching saved items:', error);

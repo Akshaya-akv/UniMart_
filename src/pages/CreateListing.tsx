@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { supabase } from '@/lib/supabase';
+import { createListingItem } from '@/lib/marketplaceStore';
 import { useAuth } from '@/contexts/AuthContext';
 import { toast } from 'sonner';
 import { CATEGORIES } from '@/lib/mockData';
@@ -37,22 +37,18 @@ export default function CreateListing() {
 
     setLoading(true);
     try {
-      const { error } = await supabase
-        .from('listings')
-        .insert([{
-          user_id: session.user.id,
-          title: formData.title,
-          description: formData.description,
-          type: formData.type,
-          category_id: formData.category_id,
-          price: formData.type === 'free' ? 0 : Number(formData.price) || 0,
-          condition: formData.condition,
-          course_code: formData.course_code,
-          image_url: formData.image_url || 'https://images.unsplash.com/photo-1544816155-12df9643f363?w=500&q=80',
-          status: 'active'
-        }]);
-
-      if (error) throw error;
+      await createListingItem({
+        user_id: session.user.id,
+        sellerName: session.user.displayName || session.user.email?.split('@')[0] || 'Campus Student',
+        title: formData.title,
+        description: formData.description,
+        type: formData.type,
+        category_id: formData.category_id,
+        price: formData.type === 'free' ? 0 : Number(formData.price) || 0,
+        condition: formData.condition,
+        course_code: formData.course_code,
+        image_url: formData.image_url,
+      });
       
       toast.success('Listing created successfully!');
       navigate('/');

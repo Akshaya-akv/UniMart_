@@ -1,5 +1,11 @@
 import { useState, useEffect } from 'react';
-import { supabase } from '@/lib/supabase';
+import {
+  getNotesList,
+  createNoteItem,
+  upvoteNoteItem,
+  incrementNoteDownloads,
+  type NoteItem as Note,
+} from '@/lib/marketplaceStore';
 import { useAuth } from '@/contexts/AuthContext';
 import { Search, FileText, Upload, ArrowUp, Download, Loader2, BookOpen } from 'lucide-react';
 import { toast } from 'sonner';
@@ -10,21 +16,6 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-
-type Note = {
-  id: string;
-  title: string;
-  description: string;
-  course_code: string;
-  department: string;
-  semester: string;
-  file_url: string;
-  file_type: string;
-  upvotes: number;
-  downloads: number;
-  created_at: string;
-  profiles?: { name: string };
-};
 
 export default function Notes() {
   const { session } = useAuth();
@@ -52,18 +43,8 @@ export default function Notes() {
   const fetchNotes = async () => {
     setLoading(true);
     try {
-      let queryBuilder = supabase
-        .from('notes')
-        .select(`*, profiles(name)`)
-        .order('upvotes', { ascending: false });
-
-      if (query) {
-        queryBuilder = queryBuilder.ilike('title', `%${query}%`);
-      }
-
-      const { data, error } = await queryBuilder;
-      if (error) throw error;
-      setNotes(data as Note[] || []);
+      const data = await getNotesList(query || undefined);
+      setNotes(data);
     } catch (error) {
       console.error('Error fetching notes:', error);
     } finally {
@@ -80,12 +61,11 @@ export default function Notes() {
 
     setUploading(true);
     try {
-      const { error } = await supabase.from('notes').insert([{
+      await createNoteItem({
         user_id: session.user.id,
+        authorName: session.user.displayName || session.user.email?.split('@')[0] || 'Campus Student',
         ...formData
-      }]);
-
-      if (error) throw error;
+      });
       
       toast.success('Notes shared with campus!');
       setIsUploadOpen(false);
@@ -102,19 +82,15 @@ export default function Notes() {
 
   const handleUpvote = async (noteId: string, currentUpvotes: number) => {
     if (!session?.user.id) return toast.error('Login to upvote');
-    const { error } = await supabase.from('notes').update({ upvotes: currentUpvotes + 1 }).eq('id', noteId);
-    if (!error) {
-      setNotes(notes.map(n => n.id === noteId ? { ...n, upvotes: currentUpvotes + 1 } : n));
-      toast.success('Upvoted!');
-    }
+    await upvoteNoteItem(noteId, currentUpvotes);
+    setNotes(notes.map(n => n.id === noteId ? { ...n, upvotes: currentUpvotes + 1 } : n));
+    toast.success('Upvoted!');
   };
 
   const handleDownload = async (noteId: string, currentDownloads: number, url: string) => {
     window.open(url, '_blank');
-    const { error } = await supabase.from('notes').update({ downloads: currentDownloads + 1 }).eq('id', noteId);
-    if (!error) {
-      setNotes(notes.map(n => n.id === noteId ? { ...n, downloads: currentDownloads + 1 } : n));
-    }
+    await incrementNoteDownloads(noteId, currentDownloads);
+    setNotes(notes.map(n => n.id === noteId ? { ...n, downloads: currentDownloads + 1 } : n));
   };
 
   return (

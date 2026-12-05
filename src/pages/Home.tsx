@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { CATEGORIES } from '@/lib/mockData';
 import { ListingCard } from '@/components/listings/ListingCard';
 import { Search, ShieldCheck, Zap, BookOpen, Layers, Plus } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
+import { getActiveListings } from '@/lib/marketplaceStore';
 import type { Listing } from '@/types/database.types';
 
 export default function Home() {
@@ -21,19 +21,8 @@ export default function Home() {
   const fetchListings = async () => {
     setLoading(true);
     try {
-      let query = supabase
-        .from('listings')
-        .select(`*, profiles(name, college_verified)`)
-        .eq('status', 'active')
-        .order('created_at', { ascending: false });
-
-      if (activeCategory !== 'All') {
-        query = query.eq('category_id', activeCategory);
-      }
-
-      const { data, error } = await query;
-      if (error) throw error;
-      setListings(data as Listing[] || []);
+      const data = await getActiveListings({ category: activeCategory });
+      setListings(data);
     } catch (error) {
       console.error('Error fetching listings:', error);
     } finally {

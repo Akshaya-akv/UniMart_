@@ -2,31 +2,33 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { Heart, MapPin, ArrowLeft, MessageCircle, AlertTriangle, Loader2, ShieldCheck, Tag, Calendar } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
-import { supabase } from '@/lib/supabase';
+import { useAuth } from '@/contexts/AuthContext';
+import { getListingById, isListingSavedLocally, toggleSavedListing } from '@/lib/marketplaceStore';
 import type { Listing } from '@/types/database.types';
 
 export default function ListingDetails() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { session } = useAuth();
   const [listing, setListing] = useState<Listing | null>(null);
   const [loading, setLoading] = useState(true);
   const [isSaved, setIsSaved] = useState(false);
 
   useEffect(() => {
-    if (id) fetchListing();
-  }, [id]);
+    if (id) {
+      fetchListing();
+      if (session?.user.id) {
+        setIsSaved(isListingSavedLocally(session.user.id, id));
+      }
+    }
+  }, [id, session?.user.id]);
 
   const fetchListing = async () => {
+    if (!id) return;
     setLoading(true);
     try {
-      const { data, error } = await supabase
-        .from('listings')
-        .select(`*, profiles(name, college_verified, department, semester)`)
-        .eq('id', id)
-        .single();
-        
-      if (error) throw error;
-      setListing(data as Listing);
+      const data = await getListingById(id);
+      setListing(data);
     } catch (error) {
       console.error('Error fetching listing:', error);
     } finally {
@@ -109,9 +111,11 @@ export default function ListingDetails() {
               </h1>
               
               <button 
-                onClick={() => {
-                  setIsSaved(!isSaved);
-                  toast.success(isSaved ? 'Removed from saved wishlist' : 'Added to your wishlist');
+                onClick={async () => {
+                  const userId = session?.user.id || 'guest';
+                  const savedNow = await toggleSavedListing(userId, listing.id);
+                  setIsSaved(savedNow);
+                  toast.success(savedNow ? 'Added to your wishlist' : 'Removed from saved wishlist');
                 }}
                 className="w-10 h-10 rounded-full luxury-pill flex items-center justify-center text-zinc-400 hover:text-rose-500 transition-colors shrink-0"
                 aria-label="Wishlist"
