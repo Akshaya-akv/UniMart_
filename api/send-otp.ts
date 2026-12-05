@@ -26,15 +26,18 @@ export async function handleSendOtp(
     };
   }
 
-  const outlookUser = env.OUTLOOK_EMAIL?.trim();
-  const outlookPass = env.OUTLOOK_APP_PASSWORD?.trim();
+  const smtpUser = (env.SMTP_USER || env.OUTLOOK_EMAIL)?.trim();
+  const smtpPass = (env.SMTP_PASS || env.OUTLOOK_APP_PASSWORD)?.trim();
+  const smtpHost = (env.SMTP_HOST || env.OUTLOOK_SMTP_HOST || 'smtp.office365.com').trim();
+  const smtpPort = Number(env.SMTP_PORT || env.OUTLOOK_SMTP_PORT || 587);
+  const smtpFrom = (env.SMTP_FROM || smtpUser)?.trim();
 
-  if (!outlookUser || !outlookPass) {
+  if (!smtpUser || !smtpPass) {
     return {
       status: 500,
       data: {
         error:
-          'Outlook SMTP is not configured. Please set OUTLOOK_EMAIL and OUTLOOK_APP_PASSWORD in your environment variables.',
+          'Email sender is not configured. Add OUTLOOK_EMAIL & OUTLOOK_APP_PASSWORD (or SMTP_HOST, SMTP_USER, SMTP_PASS) in .env and Vercel Environment Variables.',
       },
     };
   }
@@ -42,18 +45,18 @@ export async function handleSendOtp(
   const { otp, challengeToken } = createOtpChallenge(email, env);
 
   const transporter = nodemailer.createTransport({
-    host: env.OUTLOOK_SMTP_HOST || 'smtp.office365.com',
-    port: Number(env.OUTLOOK_SMTP_PORT || 587),
-    secure: false,
-    requireTLS: true,
+    host: smtpHost,
+    port: smtpPort,
+    secure: smtpPort === 465,
+    requireTLS: smtpPort === 587,
     auth: {
-      user: outlookUser,
-      pass: outlookPass,
+      user: smtpUser,
+      pass: smtpPass,
     },
   });
 
   await transporter.sendMail({
-    from: `"UniMart Campus Exchange" <${outlookUser}>`,
+    from: `"UniMart Campus Exchange" <${smtpFrom}>`,
     to: email,
     subject: `UniMart Verification Code: ${otp}`,
     text: `Hi ${name},\n\nYour 6-digit UniMart verification code is: ${otp}\n\nThis code expires in 10 minutes. Do not share it with anyone.\n\n- UniMart Campus Exchange`,
