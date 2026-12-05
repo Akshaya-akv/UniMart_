@@ -39,4 +39,12 @@ export interface Profile {
   saved_listing_ids?: string[];
   e2ee_public_key?: JsonWebKey;
   e2ee_key_fingerprint?: string;
+  e2ee_key_backup?: {
+    wrapped_private_key: string;
+    iv: string;
+    salt: string;
+    kdf: 'PBKDF2-SHA256';
+    iterations: number;
+    v: 1;
+  };
 }

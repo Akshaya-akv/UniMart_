@@ -1,13 +1,13 @@
 import { useState, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { useAuth } from '../contexts/AuthContext';
-import { 
-  ShieldCheck, 
-  ArrowRight, 
-  Loader2, 
-  KeyRound, 
-  Mail, 
-  User, 
+import {
+  ShieldCheck,
+  ArrowRight,
+  Loader2,
+  KeyRound,
+  Mail,
+  User,
   Lock,
   Eye,
   EyeOff,
@@ -19,11 +19,11 @@ import { Link, useNavigate } from 'react-router-dom';
 
 export default function Login() {
   const navigate = useNavigate();
-  const { 
-    signInWithEmail, 
+  const {
+    signInWithEmail,
     signUpWithEmail,
-    sendPasswordReset, 
-    collegeDomain, 
+    sendPasswordReset,
+    collegeDomain,
     user
   } = useAuth();
 
@@ -43,7 +43,7 @@ export default function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  
+
   // Password Visibility Toggles
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -281,15 +281,15 @@ export default function Login() {
   return (
     <div className="min-h-screen bg-[#000000] flex items-center justify-center p-4 selection:bg-white selection:text-black">
       <div className="w-full max-w-md space-y-6 text-center">
-        
+
         {/* Brand Emblem */}
         <div className="flex flex-col items-center gap-3">
-          <Link 
-            to="/" 
+          <Link
+            to="/"
             className="w-12 h-12 rounded-xl bg-gradient-to-b from-white via-zinc-200 to-zinc-300 text-black flex items-center justify-center shadow-[0_0_20px_rgba(255,255,255,0.25)] hover:scale-105 active:scale-95 transition-transform"
           >
             <svg className="w-6 h-6 fill-current" viewBox="0 0 24 24">
-              <path d="M12 2L1 21h22L12 2zm0 4.5l7.5 13H4.5L12 6.5z"/>
+              <path d="M12 2L1 21h22L12 2zm0 4.5l7.5 13H4.5L12 6.5z" />
             </svg>
           </Link>
           <div>
@@ -300,36 +300,34 @@ export default function Login() {
 
         {/* Luxury Authentication Chassis */}
         <div className="luxury-surface rounded-3xl p-7 sm:p-8 text-left space-y-6">
-          
+
           {/* Top Clean Slidebar Segmented Switcher: Sign In vs Register */}
           <div className="grid grid-cols-2 p-1 rounded-2xl bg-[#09090b] border border-white/[0.08] luxury-inset-sm">
             <button
               type="button"
-              onClick={() => { 
-                setTab('signin'); 
+              onClick={() => {
+                setTab('signin');
                 setOtpSent(false);
-                setIsForgot(false); 
+                setIsForgot(false);
               }}
-              className={`py-2.5 rounded-xl text-xs font-semibold transition-all duration-200 flex items-center justify-center gap-1.5 ${
-                tab === 'signin'
-                  ? 'bg-white text-black shadow-sm'
-                  : 'text-zinc-400 hover:text-white'
-              }`}
+              className={`py-2.5 rounded-xl text-xs font-semibold transition-all duration-200 flex items-center justify-center gap-1.5 ${tab === 'signin'
+                ? 'bg-white text-black shadow-sm'
+                : 'text-zinc-400 hover:text-white'
+                }`}
             >
               <span>Sign In</span>
             </button>
             <button
               type="button"
-              onClick={() => { 
-                setTab('register'); 
+              onClick={() => {
+                setTab('register');
                 setOtpSent(false);
-                setIsForgot(false); 
+                setIsForgot(false);
               }}
-              className={`py-2.5 rounded-xl text-xs font-semibold transition-all duration-200 flex items-center justify-center gap-1.5 ${
-                tab === 'register'
-                  ? 'bg-white text-black shadow-sm'
-                  : 'text-zinc-400 hover:text-white'
-              }`}
+              className={`py-2.5 rounded-xl text-xs font-semibold transition-all duration-200 flex items-center justify-center gap-1.5 ${tab === 'register'
+                ? 'bg-white text-black shadow-sm'
+                : 'text-zinc-400 hover:text-white'
+                }`}
             >
               <span>Register</span>
               <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-300 font-mono border border-emerald-500/30">OTP</span>
@@ -369,9 +367,9 @@ export default function Login() {
                     </label>
                     <div className="relative flex items-center">
                       <User className="w-4 h-4 text-zinc-500 absolute left-3.5" />
-                      <input 
-                        type="text" 
-                        placeholder="e.g. Rahul Sharma" 
+                      <input
+                        type="text"
+                        placeholder="e.g. Rahul Sharma"
                         value={name}
                         onChange={(e) => setName(e.target.value)}
                         required
@@ -394,15 +392,14 @@ export default function Login() {
                     </div>
                     <div className="relative flex items-center">
                       <Mail className="w-4 h-4 text-zinc-500 absolute left-3.5" />
-                      <input 
-                        type="email" 
-                        placeholder={`ch.sc.u4xxxxxxxx@${collegeDomain}`} 
+                      <input
+                        type="email"
+                        placeholder={`ch.sc.u4xxxxxxxx@${collegeDomain}`}
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         required
-                        className={`w-full luxury-inset-sm rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder:text-zinc-600 focus:outline-none tracking-tight transition-colors ${
-                          !isEmailValidDomain ? 'border-amber-500/50' : 'focus:border-white/[0.3]'
-                        }`}
+                        className={`w-full luxury-inset-sm rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder:text-zinc-600 focus:outline-none tracking-tight transition-colors ${!isEmailValidDomain ? 'border-amber-500/50' : 'focus:border-white/[0.3]'
+                          }`}
                       />
                     </div>
                   </div>
@@ -419,9 +416,9 @@ export default function Login() {
                     </div>
                     <div className="relative flex items-center">
                       <Lock className="w-4 h-4 text-zinc-500 absolute left-3.5" />
-                      <input 
-                        type={showPassword ? 'text' : 'password'} 
-                        placeholder="At least 6 characters" 
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        placeholder="At least 6 characters"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         required
@@ -453,16 +450,15 @@ export default function Login() {
                     </div>
                     <div className="relative flex items-center">
                       <KeyRound className="w-4 h-4 text-zinc-500 absolute left-3.5" />
-                      <input 
-                        type={showConfirmPassword ? 'text' : 'password'} 
-                        placeholder="Re-enter your password" 
+                      <input
+                        type={showConfirmPassword ? 'text' : 'password'}
+                        placeholder="Re-enter your password"
                         value={confirmPassword}
                         onChange={(e) => setConfirmPassword(e.target.value)}
                         required
                         minLength={6}
-                        className={`w-full luxury-inset-sm rounded-xl pl-10 pr-10 py-2.5 text-sm text-white placeholder:text-zinc-600 focus:outline-none tracking-tight transition-colors ${
-                          confirmPassword.length > 0 && !doPasswordsMatch ? 'border-rose-500/50' : 'focus:border-white/[0.3]'
-                        }`}
+                        className={`w-full luxury-inset-sm rounded-xl pl-10 pr-10 py-2.5 text-sm text-white placeholder:text-zinc-600 focus:outline-none tracking-tight transition-colors ${confirmPassword.length > 0 && !doPasswordsMatch ? 'border-rose-500/50' : 'focus:border-white/[0.3]'
+                          }`}
                       />
                       <button
                         type="button"
@@ -476,9 +472,9 @@ export default function Login() {
                   </div>
 
                   {/* Submit Button: Send 6-Digit OTP to Outlook */}
-                  <button 
-                    type="submit" 
-                    className="w-full luxury-btn-white py-3.5 rounded-2xl text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 mt-2" 
+                  <button
+                    type="submit"
+                    className="w-full luxury-btn-white py-3.5 rounded-2xl text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 mt-2"
                     disabled={loading || !isEmailValidDomain || !email || !name.trim() || !isPasswordValid || !doPasswordsMatch}
                   >
                     {loading ? (
@@ -526,11 +522,10 @@ export default function Login() {
                         value={digit}
                         onChange={(e) => handleDigitChange(idx, e.target.value)}
                         onKeyDown={(e) => handleDigitKeyDown(idx, e)}
-                        className={`w-11 h-14 sm:w-12 sm:h-14 rounded-2xl bg-[#09090b] border text-center font-mono text-xl font-bold text-white transition-all focus:outline-none ${
-                          digit 
-                            ? 'border-white text-white shadow-[0_0_12px_rgba(255,255,255,0.15)] ring-1 ring-white/30' 
-                            : 'border-white/[0.12] hover:border-white/[0.24] focus:border-white focus:ring-2 focus:ring-white/20'
-                        }`}
+                        className={`w-11 h-14 sm:w-12 sm:h-14 rounded-2xl bg-[#09090b] border text-center font-mono text-xl font-bold text-white transition-all focus:outline-none ${digit
+                          ? 'border-white text-white shadow-[0_0_12px_rgba(255,255,255,0.15)] ring-1 ring-white/30'
+                          : 'border-white/[0.12] hover:border-white/[0.24] focus:border-white focus:ring-2 focus:ring-white/20'
+                          }`}
                       />
                     ))}
                   </div>
@@ -595,15 +590,14 @@ export default function Login() {
                   </div>
                   <div className="relative flex items-center">
                     <Mail className="w-4 h-4 text-zinc-500 absolute left-3.5" />
-                    <input 
-                      type="email" 
-                      placeholder={`ch.sc.u4xxxxxxxx@${collegeDomain}`} 
+                    <input
+                      type="email"
+                      placeholder={`ch.sc.u4xxxxxxxx@${collegeDomain}`}
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       required
-                      className={`w-full luxury-inset-sm rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder:text-zinc-600 focus:outline-none tracking-tight transition-colors ${
-                        !isEmailValidDomain ? 'border-amber-500/50' : 'focus:border-white/[0.3]'
-                      }`}
+                      className={`w-full luxury-inset-sm rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder:text-zinc-600 focus:outline-none tracking-tight transition-colors ${!isEmailValidDomain ? 'border-amber-500/50' : 'focus:border-white/[0.3]'
+                        }`}
                     />
                   </div>
                 </div>
@@ -624,9 +618,9 @@ export default function Login() {
                     </div>
                     <div className="relative flex items-center">
                       <Lock className="w-4 h-4 text-zinc-500 absolute left-3.5" />
-                      <input 
-                        type={showPassword ? 'text' : 'password'} 
-                        placeholder="••••••••" 
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        placeholder="••••••••"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         required
@@ -644,9 +638,9 @@ export default function Login() {
                   </div>
                 )}
 
-                <button 
-                  type="submit" 
-                  className="w-full luxury-btn-white py-3.5 rounded-2xl text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 mt-2" 
+                <button
+                  type="submit"
+                  className="w-full luxury-btn-white py-3.5 rounded-2xl text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 mt-2"
                   disabled={loading || !isEmailValidDomain || !email}
                 >
                   {loading ? (

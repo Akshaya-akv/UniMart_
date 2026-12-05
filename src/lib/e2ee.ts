@@ -18,8 +18,19 @@ export interface EncryptedPayload {
   e2ee_v: 1;
 }
 
+export interface EncryptedKeyBackup {
+  wrapped_private_key: string;
+  iv: string;
+  salt: string;
+  kdf: 'PBKDF2-SHA256';
+  iterations: number;
+  v: 1;
+}
+
 const KEY_STORAGE_PREFIX = 'unimart_e2ee_identity_v1_';
+const PBKDF2_ITERATIONS = 120000;
 const derivedKeyCache = new Map<string, CryptoKey>();
+const pendingRestorePromises = new Map<string, Promise<StoredE2EEIdentity>>();
 
 function toBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -70,7 +81,7 @@ export async function computeConversationFingerprint(
   return hex.slice(0, 16).toUpperCase().match(/.{1,4}/g)?.join('-') || hex.slice(0, 16);
 }
 
-export async function ensureUserE2EEKeys(uid: string): Promise<StoredE2EEIdentity> {
+export function getStoredE2EEIdentity(uid: string): StoredE2EEIdentity | null {
   const storageKey = `${KEY_STORAGE_PREFIX}${uid}`;
   try {
     const raw = window.localStorage.getItem(storageKey);
@@ -81,7 +92,127 @@ export async function ensureUserE2EEKeys(uid: string): Promise<StoredE2EEIdentit
       }
     }
   } catch {
-    // Regenerate if storage is corrupt
+    // Ignore corrupt storage
+  }
+  return null;
+}
+
+export function storeE2EEIdentityLocally(uid: string, identity: StoredE2EEIdentity): void {
+  const storageKey = `${KEY_STORAGE_PREFIX}${uid}`;
+  // Clear cached derived keys for this user when identity is stored/restored
+  for (const key of derivedKeyCache.keys()) {
+    if (key.startsWith(`${uid}:`)) {
+      derivedKeyCache.delete(key);
+    }
+  }
+  try {
+    window.localStorage.setItem(storageKey, JSON.stringify(identity));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function registerPendingE2EERestore(
+  uid: string,
+  promise: Promise<StoredE2EEIdentity>
+): Promise<StoredE2EEIdentity> {
+  pendingRestorePromises.set(uid, promise);
+  return promise.finally(() => {
+    if (pendingRestorePromises.get(uid) === promise) {
+      pendingRestorePromises.delete(uid);
+    }
+  });
+}
+
+async function deriveKeyWrappingAesKey(
+  password: string,
+  uid: string,
+  salt: Uint8Array<ArrayBuffer>,
+  iterations: number
+): Promise<CryptoKey> {
+  const baseKey = await window.crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(`${password}:${uid}`),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveKey']
+  );
+
+  return window.crypto.subtle.deriveKey(
+    {
+      name: 'PBKDF2',
+      salt,
+      iterations,
+      hash: 'SHA-256',
+    },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+export async function wrapE2EEIdentityWithPassword(
+  identity: StoredE2EEIdentity,
+  password: string,
+  uid: string
+): Promise<EncryptedKeyBackup> {
+  const salt = window.crypto.getRandomValues(new Uint8Array(16));
+  const iv = window.crypto.getRandomValues(new Uint8Array(12));
+  const wrappingKey = await deriveKeyWrappingAesKey(password, uid, salt, PBKDF2_ITERATIONS);
+
+  const encodedPrivate = new TextEncoder().encode(JSON.stringify(identity.privateJwk));
+  const wrappedBuffer = await window.crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    wrappingKey,
+    encodedPrivate
+  );
+
+  return {
+    wrapped_private_key: toBase64(new Uint8Array(wrappedBuffer)),
+    iv: toBase64(iv),
+    salt: toBase64(salt),
+    kdf: 'PBKDF2-SHA256',
+    iterations: PBKDF2_ITERATIONS,
+    v: 1,
+  };
+}
+
+export async function unwrapE2EEIdentityWithPassword(
+  backup: EncryptedKeyBackup,
+  publicJwk: JsonWebKey,
+  password: string,
+  uid: string
+): Promise<StoredE2EEIdentity> {
+  const salt = fromBase64(backup.salt);
+  const iv = fromBase64(backup.iv);
+  const iterations = backup.iterations || PBKDF2_ITERATIONS;
+  const wrappingKey = await deriveKeyWrappingAesKey(password, uid, salt, iterations);
+
+  const plainBuffer = await window.crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv },
+    wrappingKey,
+    fromBase64(backup.wrapped_private_key)
+  );
+
+  const privateJwk = JSON.parse(new TextDecoder().decode(plainBuffer)) as JsonWebKey;
+  const fingerprint = await computePublicFingerprint(publicJwk);
+  return { publicJwk, privateJwk, fingerprint };
+}
+
+export async function ensureUserE2EEKeys(uid: string): Promise<StoredE2EEIdentity> {
+  const pending = pendingRestorePromises.get(uid);
+  if (pending) {
+    try {
+      return await pending;
+    } catch {
+      // Fall through to local/new key check if restore failed
+    }
+  }
+
+  const existing = getStoredE2EEIdentity(uid);
+  if (existing) {
+    return existing;
   }
 
   const keyPair = await window.crypto.subtle.generateKey(
@@ -95,11 +226,7 @@ export async function ensureUserE2EEKeys(uid: string): Promise<StoredE2EEIdentit
   const fingerprint = await computePublicFingerprint(publicJwk);
 
   const identity: StoredE2EEIdentity = { publicJwk, privateJwk, fingerprint };
-  try {
-    window.localStorage.setItem(storageKey, JSON.stringify(identity));
-  } catch {
-    // Ignore storage quota errors
-  }
+  storeE2EEIdentityLocally(uid, identity);
   return identity;
 }
 

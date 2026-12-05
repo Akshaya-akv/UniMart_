@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import {
   auth,
   googleProvider,
@@ -12,8 +12,16 @@ import {
   sendPasswordResetEmail,
   isFirebaseConfigured
 } from '../lib/firebase';
-import { upsertUserProfile } from '../lib/marketplaceStore';
-import { ensureUserE2EEKeys } from '../lib/e2ee';
+import { getProfileById, upsertUserProfile } from '../lib/marketplaceStore';
+import {
+  ensureUserE2EEKeys,
+  getStoredE2EEIdentity,
+  registerPendingE2EERestore,
+  storeE2EEIdentityLocally,
+  unwrapE2EEIdentityWithPassword,
+  wrapE2EEIdentityWithPassword,
+  type StoredE2EEIdentity,
+} from '../lib/e2ee';
 
 export interface AppUser {
   id: string;
@@ -50,8 +58,68 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [session, setSession] = useState<AppSession | null>(null);
   const [user, setUser] = useState<AppUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const activePasswordRef = useRef<string | null>(null);
 
   const collegeDomain = import.meta.env.VITE_COLLEGE_EMAIL_DOMAIN || 'ch.students.amrita.edu';
+
+  const syncUserE2EEAndProfile = (
+    uid: string,
+    displayName: string,
+    email: string | null,
+    password?: string | null
+  ): Promise<StoredE2EEIdentity> => {
+    const restoreTask = (async () => {
+      let identity = getStoredE2EEIdentity(uid);
+      const existingProfile = await getProfileById(uid, true).catch(() => null);
+
+      if (!identity && existingProfile?.e2ee_key_backup && existingProfile?.e2ee_public_key) {
+        if (password) {
+          try {
+            identity = await unwrapE2EEIdentityWithPassword(
+              existingProfile.e2ee_key_backup,
+              existingProfile.e2ee_public_key,
+              password,
+              uid
+            );
+            storeE2EEIdentityLocally(uid, identity);
+          } catch (unwrapErr) {
+            console.warn('E2EE key backup unwrap failed (password may have changed):', unwrapErr);
+          }
+        }
+      }
+
+      if (!identity) {
+        identity = await ensureUserE2EEKeys(uid);
+      }
+
+      const shouldUploadBackup = Boolean(password && !existingProfile?.e2ee_key_backup);
+      const keyBackup = shouldUploadBackup && password
+        ? await wrapE2EEIdentityWithPassword(identity, password, uid)
+        : existingProfile?.e2ee_key_backup;
+
+      // Avoid overwriting an existing remote backup/public key if unwrap failed on a password-reset login
+      const preserveExistingRemoteKey = Boolean(
+        existingProfile?.e2ee_key_backup &&
+        existingProfile?.e2ee_public_key &&
+        existingProfile.e2ee_key_fingerprint &&
+        existingProfile.e2ee_key_fingerprint !== identity.fingerprint
+      );
+
+      await upsertUserProfile({
+        id: uid,
+        name: displayName || 'Campus Student',
+        email,
+        college_verified: true,
+        e2ee_public_key: preserveExistingRemoteKey ? existingProfile!.e2ee_public_key : identity.publicJwk,
+        e2ee_key_fingerprint: preserveExistingRemoteKey ? existingProfile!.e2ee_key_fingerprint : identity.fingerprint,
+        ...(keyBackup ? { e2ee_key_backup: keyBackup } : {}),
+      });
+
+      return identity;
+    })();
+
+    return registerPendingE2EERestore(uid, restoreTask);
+  };
 
   useEffect(() => {
     if (!isFirebaseConfigured) {
@@ -67,6 +135,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     // Pure Firebase Auth state listener
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      const capturedPassword = activePasswordRef.current;
       resolved = true;
       window.clearTimeout(fallbackTimer);
 
@@ -99,21 +168,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setSession({ user: appUser });
         setLoading(false);
 
-        // Generate/ensure on-device E2EE ECDH keypair and sync public key in background
-        void ensureUserE2EEKeys(fbUser.uid)
-          .then((identity) =>
-            upsertUserProfile({
-              id: fbUser.uid,
-              name: appUser.displayName || 'Campus Student',
-              email: fbUser.email,
-              college_verified: true,
-              e2ee_public_key: identity.publicJwk,
-              e2ee_key_fingerprint: identity.fingerprint,
-            })
-          )
-          .catch((syncErr) => {
-            console.warn('Profiles/E2EE sync:', syncErr);
-          });
+        // Restore or generate on-device E2EE ECDH keypair and sync encrypted backup + public key
+        void syncUserE2EEAndProfile(
+          fbUser.uid,
+          appUser.displayName || 'Campus Student',
+          fbUser.email,
+          capturedPassword
+        ).catch((syncErr) => {
+          console.warn('Profiles/E2EE sync:', syncErr);
+        });
       } else {
         setUser(null);
         setSession(null);
@@ -140,55 +203,49 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       throw new Error('Password is mandatory and must be at least 6 characters.');
     }
 
-    // 1. Create account directly via Firebase Authentication
-    const cred = await createUserWithEmailAndPassword(auth, trimmedEmail, password);
-    const displayName = name.trim() || trimmedEmail.split('@')[0];
+    activePasswordRef.current = password;
+    try {
+      // 1. Create account directly via Firebase Authentication
+      const cred = await createUserWithEmailAndPassword(auth, trimmedEmail, password);
+      const displayName = name.trim() || trimmedEmail.split('@')[0];
 
-    // 2. Update Firebase user profile
-    if (name.trim()) {
-      try {
-        await updateProfile(cred.user, { displayName });
-      } catch (profErr) {
-        console.warn('updateProfile error:', profErr);
+      // 2. Update Firebase user profile
+      if (name.trim()) {
+        try {
+          await updateProfile(cred.user, { displayName });
+        } catch (profErr) {
+          console.warn('updateProfile error:', profErr);
+        }
       }
-    }
 
-    // 3. Generate E2EE keypair & sync profile in background
-    void ensureUserE2EEKeys(cred.user.uid)
-      .then((identity) =>
-        upsertUserProfile({
-          id: cred.user.uid,
-          name: displayName,
-          email: trimmedEmail,
-          college_verified: true,
-          e2ee_public_key: identity.publicJwk,
-          e2ee_key_fingerprint: identity.fingerprint,
-        })
-      )
-      .catch((profileErr) => {
+      // 3. Ensure E2EE keypair + encrypted backup are synced
+      void syncUserE2EEAndProfile(cred.user.uid, displayName, trimmedEmail, password).catch((profileErr) => {
         console.warn('Profile sync:', profileErr);
       });
 
-    // 4. Update local user state immediately
-    const appUser: AppUser = {
-      id: cred.user.uid,
-      uid: cred.user.uid,
-      email: trimmedEmail,
-      displayName: displayName,
-      emailVerified: cred.user.emailVerified,
-      college_verified: true,
-      user_metadata: {
-        name: displayName
-      }
-    };
-    setUser(appUser);
-    setSession({ user: appUser });
+      // 4. Update local user state immediately
+      const appUser: AppUser = {
+        id: cred.user.uid,
+        uid: cred.user.uid,
+        email: trimmedEmail,
+        displayName: displayName,
+        emailVerified: cred.user.emailVerified,
+        college_verified: true,
+        user_metadata: {
+          name: displayName
+        }
+      };
+      setUser(appUser);
+      setSession({ user: appUser });
 
-    // 5. Send Firebase verification email (non-blocking)
-    try {
-      await sendEmailVerification(cred.user);
-    } catch (verifErr) {
-      console.warn('Verification dispatch:', verifErr);
+      // 5. Send Firebase verification email (non-blocking)
+      try {
+        await sendEmailVerification(cred.user);
+      } catch (verifErr) {
+        console.warn('Verification dispatch:', verifErr);
+      }
+    } finally {
+      activePasswordRef.current = null;
     }
   };
 
@@ -201,7 +258,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       throw new Error(`Only institutional accounts (@${collegeDomain}) are authorized.`);
     }
 
-    await signInWithEmailAndPassword(auth, trimmedEmail, password);
+    activePasswordRef.current = password;
+    try {
+      const cred = await signInWithEmailAndPassword(auth, trimmedEmail, password);
+      const displayName = cred.user.displayName || trimmedEmail.split('@')[0] || 'Campus Student';
+      await syncUserE2EEAndProfile(cred.user.uid, displayName, cred.user.email, password);
+    } finally {
+      activePasswordRef.current = null;
+    }
   };
 
   // Pure Firebase Google SSO with institutional domain check

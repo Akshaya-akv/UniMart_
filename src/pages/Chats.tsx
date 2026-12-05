@@ -3,11 +3,11 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   blockChatUser,
-  getBlockedStatus,
   markChatDelivered,
   markChatRead,
   resolvePeerPublicKey,
   sendEncryptedChatMessage,
+  subscribeToBlockedStatus,
   subscribeToChatMessages,
   subscribeToChatMeta,
   subscribeToUserChats,
@@ -73,9 +73,18 @@ export default function Chats() {
   const [messageLimit, setMessageLimit] = useState(40);
   const [e2eeReady, setE2eeReady] = useState(false);
 
-  const [blockedByMe, setBlockedByMe] = useState(false);
-  const [blockedByPeer, setBlockedByPeer] = useState(false);
+  const [blockedUsersStatus, setBlockedUsersStatus] = useState({
+    blockedByMe: false,
+    blockedByPeer: false,
+  });
   const [blockingAction, setBlockingAction] = useState(false);
+
+  const activeUid = session?.user.id || '';
+  const activePeerId = selectedChat?.other_user?.id || '';
+  const blockedByMe =
+    blockedUsersStatus.blockedByMe || Boolean(activeUid && chatMeta.blocked_by?.[activeUid]);
+  const blockedByPeer =
+    blockedUsersStatus.blockedByPeer || Boolean(activePeerId && chatMeta.blocked_by?.[activePeerId]);
 
   const [messageText, setMessageText] = useState('');
   const [sending, setSending] = useState(false);
@@ -167,39 +176,31 @@ export default function Chats() {
     };
   }, [chats, session?.user.id]);
 
-  // Check block status when opening a conversation
+  // Subscribe to real-time block status from /blocked_users
   useEffect(() => {
     const uid = session?.user.id;
     const peerId = selectedChat?.other_user?.id;
-    if (!uid || !peerId) return;
+    if (!uid || !peerId) {
+      setBlockedUsersStatus({ blockedByMe: false, blockedByPeer: false });
+      return;
+    }
 
-    let cancelled = false;
-    void getBlockedStatus(uid, peerId).then((status) => {
-      if (!cancelled) {
-        setBlockedByMe(status.blockedByMe);
-        setBlockedByPeer(status.blockedByPeer);
-      }
+    const unsubscribe = subscribeToBlockedStatus(uid, peerId, (status) => {
+      setBlockedUsersStatus(status);
     });
 
-    return () => {
-      cancelled = true;
-    };
+    return () => unsubscribe();
   }, [selectedChat?.id, selectedChat?.other_user?.id, session?.user.id]);
 
   // Subscribe to chat_meta for real-time delivery/read receipts & block state
   useEffect(() => {
     const uid = session?.user.id;
-    const peerId = selectedChat?.other_user?.id;
     if (!selectedChat || !uid) return;
 
     const unsubscribe = subscribeToChatMeta(
       selectedChat.id,
       (meta) => {
         setChatMeta(meta);
-        if (meta.blocked_by) {
-          setBlockedByMe(Boolean(meta.blocked_by[uid]));
-          if (peerId) setBlockedByPeer(Boolean(meta.blocked_by[peerId]));
-        }
       },
       () => {
         // Ignore transient meta errors
@@ -207,7 +208,7 @@ export default function Chats() {
     );
 
     return () => unsubscribe();
-  }, [selectedChat?.id, selectedChat?.other_user?.id, session?.user.id]);
+  }, [selectedChat?.id, session?.user.id]);
 
   // Subscribe & decrypt messages for the active conversation
   useEffect(() => {
@@ -328,11 +329,20 @@ export default function Chats() {
     try {
       if (blockedByMe) {
         await unblockChatUser(uid, peerId, selectedChat.id);
-        setBlockedByMe(false);
+        setBlockedUsersStatus((prev) => ({ ...prev, blockedByMe: false }));
+        setChatMeta((prev) => {
+          const nextBlocked = { ...(prev.blocked_by || {}) };
+          delete nextBlocked[uid];
+          return { ...prev, blocked_by: nextBlocked };
+        });
         toast.success(`Unblocked ${peerName}`);
       } else {
         await blockChatUser(uid, peerId, selectedChat.id);
-        setBlockedByMe(true);
+        setBlockedUsersStatus((prev) => ({ ...prev, blockedByMe: true }));
+        setChatMeta((prev) => ({
+          ...prev,
+          blocked_by: { ...(prev.blocked_by || {}), [uid]: true },
+        }));
         toast.success(`Blocked ${peerName}`);
       }
     } catch (err: any) {
@@ -389,6 +399,7 @@ export default function Chats() {
                 setMessages([]);
                 setMessageLimit(40);
                 setChatMeta({});
+                setBlockedUsersStatus({ blockedByMe: false, blockedByPeer: false });
               }}
               className="luxury-pill w-8 h-8 rounded-xl flex items-center justify-center text-zinc-400 hover:text-white shrink-0"
               aria-label="Back to chat list"

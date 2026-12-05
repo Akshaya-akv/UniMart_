@@ -18,6 +18,7 @@ import {
   encryptMessage,
   ensureUserE2EEKeys,
   sha256Hex,
+  type EncryptedKeyBackup,
 } from './e2ee';
 import type { Listing, ListingType, Profile } from '@/types/database.types';
 
@@ -131,6 +132,7 @@ export async function upsertUserProfile(input: {
   semester?: string;
   e2ee_public_key?: JsonWebKey;
   e2ee_key_fingerprint?: string;
+  e2ee_key_backup?: EncryptedKeyBackup;
 }): Promise<void> {
   assertFirebaseReady();
 
@@ -143,6 +145,7 @@ export async function upsertUserProfile(input: {
     semester: input.semester || 'Verified Student',
     ...(input.e2ee_public_key ? { e2ee_public_key: input.e2ee_public_key } : {}),
     ...(input.e2ee_key_fingerprint ? { e2ee_key_fingerprint: input.e2ee_key_fingerprint } : {}),
+    ...(input.e2ee_key_backup ? { e2ee_key_backup: input.e2ee_key_backup } : {}),
   };
 
   const syncHash = await sha256Hex(JSON.stringify(syncPayload));
@@ -693,7 +696,7 @@ export async function sendEncryptedChatMessage(
   if (!cleanText) return;
 
   const receiverId = chat.buyer_id === senderId ? chat.seller_id : chat.buyer_id;
-  const blockedStatus = await getBlockedStatus(senderId, receiverId);
+  const blockedStatus = await getBlockedStatus(senderId, receiverId, chat.id);
   if (blockedStatus.blockedByMe) {
     throw new Error('You blocked this contact. Unblock them to send messages.');
   }
@@ -732,22 +735,9 @@ export async function sendEncryptedChatMessage(
     fingerprint: myIdentity.fingerprint,
   };
 
-  // Atomic multi-path RTDB write: message + both participants' chat previews in 1 round-trip
   // Atomic multi-path RTDB write: message + both participants' previews + unread badge in 1 round-trip
   const updates: Record<string, unknown> = {
     [`chat_messages/${chat.id}/${msgRef.key}`]: msgPayload,
-    [`user_chats/${chat.buyer_id}/${chat.id}/last_message_ct`]: encrypted.ciphertext,
-    [`user_chats/${chat.buyer_id}/${chat.id}/last_message_iv`]: encrypted.iv,
-    [`user_chats/${chat.buyer_id}/${chat.id}/last_message_sha256`]: encrypted.sha256,
-    [`user_chats/${chat.buyer_id}/${chat.id}/last_message_sender`]: senderId,
-    [`user_chats/${chat.buyer_id}/${chat.id}/updated_at`]: createdAt,
-    [`user_chats/${chat.buyer_id}/${chat.id}/participant_keys/${senderId}`]: myKeyInfo,
-    [`user_chats/${chat.seller_id}/${chat.id}/last_message_ct`]: encrypted.ciphertext,
-    [`user_chats/${chat.seller_id}/${chat.id}/last_message_iv`]: encrypted.iv,
-    [`user_chats/${chat.seller_id}/${chat.id}/last_message_sha256`]: encrypted.sha256,
-    [`user_chats/${chat.seller_id}/${chat.id}/last_message_sender`]: senderId,
-    [`user_chats/${chat.seller_id}/${chat.id}/updated_at`]: createdAt,
-    [`user_chats/${chat.seller_id}/${chat.id}/participant_keys/${senderId}`]: myKeyInfo,
     [`user_chats/${senderId}/${chat.id}/last_message_ct`]: encrypted.ciphertext,
     [`user_chats/${senderId}/${chat.id}/last_message_iv`]: encrypted.iv,
     [`user_chats/${senderId}/${chat.id}/last_message_sha256`]: encrypted.sha256,
@@ -829,20 +819,56 @@ export async function markChatRead(chat: ChatItem, myUid: string): Promise<void>
 
 export async function getBlockedStatus(
   myUid: string,
-  peerId: string
+  peerId: string,
+  chatId?: string
 ): Promise<{ blockedByMe: boolean; blockedByPeer: boolean }> {
   try {
-    const [byMeSnap, byPeerSnap] = await Promise.all([
+    const reads = [
       get(ref(rtdb, `blocked_users/${myUid}/${peerId}`)),
       get(ref(rtdb, `blocked_users/${peerId}/${myUid}`)),
-    ]);
+      ...(chatId ? [get(ref(rtdb, `chat_meta/${chatId}/blocked_by`))] : []),
+    ];
+    const [byMeSnap, byPeerSnap, metaBlockedSnap] = await Promise.all(reads);
+    const metaBlocked = (metaBlockedSnap?.exists() ? metaBlockedSnap.val() : {}) as Record<string, boolean>;
     return {
-      blockedByMe: Boolean(byMeSnap.exists() && byMeSnap.val()),
-      blockedByPeer: Boolean(byPeerSnap.exists() && byPeerSnap.val()),
+      blockedByMe: Boolean((byMeSnap.exists() && byMeSnap.val()) || metaBlocked[myUid]),
+      blockedByPeer: Boolean((byPeerSnap.exists() && byPeerSnap.val()) || metaBlocked[peerId]),
     };
   } catch {
     return { blockedByMe: false, blockedByPeer: false };
   }
+}
+
+export function subscribeToBlockedStatus(
+  myUid: string,
+  peerId: string,
+  onStatus: (status: { blockedByMe: boolean; blockedByPeer: boolean }) => void
+): Unsubscribe {
+  let byMe = false;
+  let byPeer = false;
+
+  const unsubMe = onValue(
+    ref(rtdb, `blocked_users/${myUid}/${peerId}`),
+    (snap) => {
+      byMe = Boolean(snap.exists() && snap.val());
+      onStatus({ blockedByMe: byMe, blockedByPeer: byPeer });
+    },
+    () => {}
+  );
+
+  const unsubPeer = onValue(
+    ref(rtdb, `blocked_users/${peerId}/${myUid}`),
+    (snap) => {
+      byPeer = Boolean(snap.exists() && snap.val());
+      onStatus({ blockedByMe: byMe, blockedByPeer: byPeer });
+    },
+    () => {}
+  );
+
+  return () => {
+    unsubMe();
+    unsubPeer();
+  };
 }
 
 export async function blockChatUser(
@@ -851,14 +877,11 @@ export async function blockChatUser(
   chatId?: string
 ): Promise<void> {
   assertFirebaseReady();
-  const updates: Record<string, unknown> = {
-    [`blocked_users/${myUid}/${peerId}`]: true,
-  };
-  if (chatId) {
-    updates[`chat_meta/${chatId}/blocked_by/${myUid}`] = true;
-  }
   try {
-    await update(ref(rtdb), updates);
+    await set(ref(rtdb, `blocked_users/${myUid}/${peerId}`), true);
+    if (chatId) {
+      await set(ref(rtdb, `chat_meta/${chatId}/blocked_by/${myUid}`), true).catch(() => {});
+    }
   } catch (err) {
     throw formatFirebaseStoreError(err);
   }
@@ -870,14 +893,11 @@ export async function unblockChatUser(
   chatId?: string
 ): Promise<void> {
   assertFirebaseReady();
-  const updates: Record<string, unknown> = {
-    [`blocked_users/${myUid}/${peerId}`]: null,
-  };
-  if (chatId) {
-    updates[`chat_meta/${chatId}/blocked_by/${myUid}`] = null;
-  }
   try {
-    await update(ref(rtdb), updates);
+    await set(ref(rtdb, `blocked_users/${myUid}/${peerId}`), null);
+    if (chatId) {
+      await set(ref(rtdb, `chat_meta/${chatId}/blocked_by/${myUid}`), null).catch(() => {});
+    }
   } catch (err) {
     throw formatFirebaseStoreError(err);
   }
