@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { useAuth } from '../contexts/AuthContext';
 import { 
@@ -10,7 +10,10 @@ import {
   User, 
   Lock,
   Eye,
-  EyeOff
+  EyeOff,
+  Hash,
+  CheckCircle2,
+  RefreshCw
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 
@@ -45,15 +48,87 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
+  // 6-Digit Outlook OTP State for Registration
+  const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
+  const [otpSent, setOtpSent] = useState(false);
+  const [challengeToken, setChallengeToken] = useState('');
+  const [cooldown, setCooldown] = useState(0);
+  const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
+
   const [loading, setLoading] = useState(false);
 
   const isEmailValidDomain = !email || email.toLowerCase().trim().endsWith(`@${collegeDomain.toLowerCase()}`);
   const isPasswordValid = password.length >= 6;
   const doPasswordsMatch = password === confirmPassword;
 
-  // Primary Register Flow with Mandatory Password via Firebase Auth
-  const handleRegister = async (e: React.FormEvent) => {
+  // Resend cooldown timer
+  useEffect(() => {
+    if (cooldown > 0) {
+      const timer = setTimeout(() => setCooldown(cooldown - 1), 1000);
+      return () => clearTimeout(timer);
+    }
+  }, [cooldown]);
+
+  // Focus first OTP input when screen changes to OTP verification
+  useEffect(() => {
+    if (otpSent && inputRefs.current[0]) {
+      inputRefs.current[0].focus();
+    }
+  }, [otpSent]);
+
+  // Handle digit input change
+  const handleDigitChange = (index: number, value: string) => {
+    const cleaned = value.replace(/[^0-9]/g, '');
+    if (!cleaned && value !== '') return;
+
+    const newDigits = [...otpDigits];
+    newDigits[index] = cleaned.slice(-1);
+    setOtpDigits(newDigits);
+
+    if (cleaned && index < 5 && inputRefs.current[index + 1]) {
+      inputRefs.current[index + 1]?.focus();
+    }
+
+    const combined = newDigits.join('');
+    if (combined.length === 6 && !newDigits.includes('')) {
+      handleVerifyOutlookOtp(combined);
+    }
+  };
+
+  // Handle Backspace and Arrow keys
+  const handleDigitKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Backspace') {
+      if (!otpDigits[index] && index > 0 && inputRefs.current[index - 1]) {
+        const newDigits = [...otpDigits];
+        newDigits[index - 1] = '';
+        setOtpDigits(newDigits);
+        inputRefs.current[index - 1]?.focus();
+      } else {
+        const newDigits = [...otpDigits];
+        newDigits[index] = '';
+        setOtpDigits(newDigits);
+      }
+    } else if (e.key === 'ArrowLeft' && index > 0) {
+      inputRefs.current[index - 1]?.focus();
+    } else if (e.key === 'ArrowRight' && index < 5) {
+      inputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  // Handle paste of 6-digit code
+  const handleDigitPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
     e.preventDefault();
+    const pasted = e.clipboardData.getData('text').trim().replace(/[^0-9]/g, '');
+    if (pasted.length === 6) {
+      setOtpDigits(pasted.split(''));
+      inputRefs.current[5]?.focus();
+      handleVerifyOutlookOtp(pasted);
+    }
+  };
+
+  // Step 1 of Registration: Validate fields & send 6-digit OTP via Outlook SMTP
+  const handleSendOutlookOtp = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     const cleanEmail = email.trim().toLowerCase();
 
     if (!name.trim()) {
@@ -83,18 +158,69 @@ export default function Login() {
 
     setLoading(true);
     try {
+      const res = await fetch('/api/send-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail, name: name.trim() }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to send 6-digit OTP to Outlook.');
+      }
+
+      setChallengeToken(data.challengeToken);
+      setOtpSent(true);
+      setCooldown(30);
+      setOtpDigits(['', '', '', '', '', '']);
+      toast.success('6-digit OTP sent to your Amrita Outlook inbox!');
+    } catch (error: any) {
+      console.error('Outlook OTP send error:', error);
+      toast.error(error.message || 'Failed to send 6-digit OTP via Outlook.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Step 2 of Registration: Verify 6-digit Outlook OTP, then create Firebase Account
+  const handleVerifyOutlookOtp = async (codeToVerify?: string) => {
+    const code = codeToVerify || otpDigits.join('');
+    if (code.length !== 6) {
+      toast.error('Please enter all 6 digits from your Outlook email.');
+      return;
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    setLoading(true);
+    try {
+      const verifyRes = await fetch('/api/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: cleanEmail,
+          otp: code,
+          challengeToken,
+        }),
+      });
+
+      const verifyData = await verifyRes.json().catch(() => ({}));
+      if (!verifyRes.ok || !verifyData.verified) {
+        throw new Error(verifyData.error || 'Invalid or expired 6-digit OTP.');
+      }
+
       await signUpWithEmail(cleanEmail, password, name.trim());
-      toast.success('Account created successfully! Welcome to UniMart.');
+      toast.success('Outlook OTP verified & account created! Welcome to UniMart.');
       navigate('/');
     } catch (error: any) {
-      console.error('Firebase registration error:', error);
+      console.error('Registration/OTP verification error:', error);
       if (error.code === 'auth/email-already-in-use') {
         toast.error('An account already exists for this institutional email. Switched to Sign In.');
+        setOtpSent(false);
         setTab('signin');
       } else if (error.code === 'auth/weak-password') {
         toast.error('Password is too weak. Please use at least 6 characters.');
       } else {
-        toast.error(error.message || 'Failed to create student account.');
+        toast.error(error.message || 'Verification failed.');
       }
     } finally {
       setLoading(false);
@@ -115,7 +241,7 @@ export default function Login() {
     try {
       if (isForgot) {
         await sendPasswordReset(cleanEmail);
-        toast.success('Password reset link sent to your college inbox!');
+        toast.success('Password reset link sent to your Outlook inbox!');
         setIsForgot(false);
       } else {
         await signInWithEmail(cleanEmail, password);
@@ -167,6 +293,7 @@ export default function Login() {
               type="button"
               onClick={() => { 
                 setTab('signin'); 
+                setOtpSent(false);
                 setIsForgot(false); 
               }}
               className={`py-2.5 rounded-xl text-xs font-semibold transition-all duration-200 flex items-center justify-center gap-1.5 ${
@@ -181,6 +308,7 @@ export default function Login() {
               type="button"
               onClick={() => { 
                 setTab('register'); 
+                setOtpSent(false);
                 setIsForgot(false); 
               }}
               className={`py-2.5 rounded-xl text-xs font-semibold transition-all duration-200 flex items-center justify-center gap-1.5 ${
@@ -190,7 +318,7 @@ export default function Login() {
               }`}
             >
               <span>Register</span>
-              <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-300 font-mono border border-emerald-500/30">New</span>
+              <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-300 font-mono border border-emerald-500/30">OTP</span>
             </button>
           </div>
 
@@ -198,11 +326,11 @@ export default function Login() {
           <div className="space-y-1">
             <h2 className="text-lg font-bold text-white tracking-tight">
               {tab === 'signin' && (isForgot ? 'Reset Password' : 'Sign in to UniMart')}
-              {tab === 'register' && 'Create Student Account'}
+              {tab === 'register' && (otpSent ? 'Verify Outlook OTP' : 'Create Student Account')}
             </h2>
             <p className="text-xs text-zinc-400 tracking-tight">
               {tab === 'signin' && (isForgot ? 'Enter your institutional email to recover access.' : 'Access your verified student account.')}
-              {tab === 'register' && 'One verified account per student. Password is mandatory.'}
+              {tab === 'register' && (otpSent ? 'Enter the 6-digit code sent to your Amrita Outlook mail.' : 'Password & 6-digit Outlook OTP verification required.')}
             </p>
 
             {/* Institutional Domain Tag */}
@@ -215,142 +343,222 @@ export default function Login() {
             </div>
           </div>
 
-          {/* TAB 1: REGISTER WITH MANDATORY PASSWORD (PURE FIREBASE AUTH) */}
+          {/* TAB 1: REGISTER WITH MANDATORY PASSWORD + OUTLOOK 6-DIGIT OTP */}
           {tab === 'register' && (
-            <form onSubmit={handleRegister} className="space-y-4">
-              {/* Student Full Name */}
-              <div>
-                <label className="text-[11px] font-semibold text-zinc-300 uppercase tracking-wider block mb-1.5 font-mono">
-                  Student Full Name <span className="text-rose-400">*</span>
-                </label>
-                <div className="relative flex items-center">
-                  <User className="w-4 h-4 text-zinc-500 absolute left-3.5" />
-                  <input 
-                    type="text" 
-                    placeholder="e.g. Rahul Sharma" 
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    required
-                    className="w-full luxury-inset-sm rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-white/[0.3] tracking-tight"
-                  />
-                </div>
-              </div>
+            <div>
+              {!otpSent ? (
+                <form onSubmit={handleSendOutlookOtp} className="space-y-4">
+                  {/* Student Full Name */}
+                  <div>
+                    <label className="text-[11px] font-semibold text-zinc-300 uppercase tracking-wider block mb-1.5 font-mono">
+                      Student Full Name <span className="text-rose-400">*</span>
+                    </label>
+                    <div className="relative flex items-center">
+                      <User className="w-4 h-4 text-zinc-500 absolute left-3.5" />
+                      <input 
+                        type="text" 
+                        placeholder="e.g. Rahul Sharma" 
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        required
+                        className="w-full luxury-inset-sm rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-white/[0.3] tracking-tight"
+                      />
+                    </div>
+                  </div>
 
-              {/* Institutional Email */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-[11px] font-semibold text-zinc-300 uppercase tracking-wider font-mono">
-                    Institutional Email <span className="text-rose-400">*</span>
-                  </label>
-                  {!isEmailValidDomain && (
-                    <span className="text-[10px] font-mono text-amber-400">
-                      Must end with @{collegeDomain}
-                    </span>
-                  )}
-                </div>
-                <div className="relative flex items-center">
-                  <Mail className="w-4 h-4 text-zinc-500 absolute left-3.5" />
-                  <input 
-                    type="email" 
-                    placeholder={`student@${collegeDomain}`} 
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    required
-                    className={`w-full luxury-inset-sm rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder:text-zinc-600 focus:outline-none tracking-tight transition-colors ${
-                      !isEmailValidDomain ? 'border-amber-500/50' : 'focus:border-white/[0.3]'
-                    }`}
-                  />
-                </div>
-              </div>
+                  {/* Institutional Email */}
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-[11px] font-semibold text-zinc-300 uppercase tracking-wider font-mono">
+                        Institutional Email <span className="text-rose-400">*</span>
+                      </label>
+                      {!isEmailValidDomain && (
+                        <span className="text-[10px] font-mono text-amber-400">
+                          Must end with @{collegeDomain}
+                        </span>
+                      )}
+                    </div>
+                    <div className="relative flex items-center">
+                      <Mail className="w-4 h-4 text-zinc-500 absolute left-3.5" />
+                      <input 
+                        type="email" 
+                        placeholder={`ch.sc.u4xxxxxxxx@${collegeDomain}`} 
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        required
+                        className={`w-full luxury-inset-sm rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder:text-zinc-600 focus:outline-none tracking-tight transition-colors ${
+                          !isEmailValidDomain ? 'border-amber-500/50' : 'focus:border-white/[0.3]'
+                        }`}
+                      />
+                    </div>
+                  </div>
 
-              {/* Mandatory Password */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-[11px] font-semibold text-zinc-300 uppercase tracking-wider font-mono">
-                    Password (Mandatory) <span className="text-rose-400">*</span>
-                  </label>
-                  <span className={`text-[10px] font-mono ${password.length >= 6 ? 'text-emerald-400' : 'text-zinc-500'}`}>
-                    {password.length > 0 && (password.length >= 6 ? '✓ Valid length' : 'Min 6 chars')}
-                  </span>
-                </div>
-                <div className="relative flex items-center">
-                  <Lock className="w-4 h-4 text-zinc-500 absolute left-3.5" />
-                  <input 
-                    type={showPassword ? 'text' : 'password'} 
-                    placeholder="At least 6 characters" 
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    required
-                    minLength={6}
-                    className="w-full luxury-inset-sm rounded-xl pl-10 pr-10 py-2.5 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-white/[0.3] tracking-tight"
-                  />
+                  {/* Mandatory Password */}
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-[11px] font-semibold text-zinc-300 uppercase tracking-wider font-mono">
+                        Password (Mandatory) <span className="text-rose-400">*</span>
+                      </label>
+                      <span className={`text-[10px] font-mono ${password.length >= 6 ? 'text-emerald-400' : 'text-zinc-500'}`}>
+                        {password.length > 0 && (password.length >= 6 ? '✓ Valid length' : 'Min 6 chars')}
+                      </span>
+                    </div>
+                    <div className="relative flex items-center">
+                      <Lock className="w-4 h-4 text-zinc-500 absolute left-3.5" />
+                      <input 
+                        type={showPassword ? 'text' : 'password'} 
+                        placeholder="At least 6 characters" 
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        required
+                        minLength={6}
+                        className="w-full luxury-inset-sm rounded-xl pl-10 pr-10 py-2.5 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-white/[0.3] tracking-tight"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-3 text-zinc-500 hover:text-zinc-300 transition-colors"
+                        tabIndex={-1}
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Mandatory Confirm Password */}
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-[11px] font-semibold text-zinc-300 uppercase tracking-wider font-mono">
+                        Confirm Password <span className="text-rose-400">*</span>
+                      </label>
+                      {confirmPassword.length > 0 && (
+                        <span className={`text-[10px] font-mono ${doPasswordsMatch ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {doPasswordsMatch ? '✓ Passwords match' : '✕ Passwords do not match'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="relative flex items-center">
+                      <KeyRound className="w-4 h-4 text-zinc-500 absolute left-3.5" />
+                      <input 
+                        type={showConfirmPassword ? 'text' : 'password'} 
+                        placeholder="Re-enter your password" 
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        required
+                        minLength={6}
+                        className={`w-full luxury-inset-sm rounded-xl pl-10 pr-10 py-2.5 text-sm text-white placeholder:text-zinc-600 focus:outline-none tracking-tight transition-colors ${
+                          confirmPassword.length > 0 && !doPasswordsMatch ? 'border-rose-500/50' : 'focus:border-white/[0.3]'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                        className="absolute right-3 text-zinc-500 hover:text-zinc-300 transition-colors"
+                        tabIndex={-1}
+                      >
+                        {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Submit Button: Send 6-Digit OTP to Outlook */}
+                  <button 
+                    type="submit" 
+                    className="w-full luxury-btn-white py-3.5 rounded-2xl text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 mt-2" 
+                    disabled={loading || !isEmailValidDomain || !email || !name.trim() || !isPasswordValid || !doPasswordsMatch}
+                  >
+                    {loading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin text-black" />
+                        <span>Sending 6-Digit OTP to Outlook...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Hash className="w-3.5 h-3.5" />
+                        <span>Send 6-Digit OTP to Outlook</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </>
+                    )}
+                  </button>
+                </form>
+              ) : (
+                /* Step 2: 6-Box Numeric Outlook OTP Verification */
+                <div className="space-y-6 text-center">
+                  <div className="w-12 h-12 rounded-2xl bg-white/[0.04] border border-white/[0.1] flex items-center justify-center mx-auto text-emerald-400">
+                    <Hash className="w-6 h-6" />
+                  </div>
+
+                  <div className="space-y-1">
+                    <p className="text-xs text-zinc-400">
+                      Enter the 6-digit OTP sent to your Outlook inbox:
+                      <br />
+                      <span className="font-mono text-zinc-200 font-semibold">{email}</span>
+                    </p>
+                  </div>
+
+                  {/* 6 Digit Input Boxes */}
+                  <div className="flex justify-center gap-2 sm:gap-2.5" onPaste={handleDigitPaste}>
+                    {otpDigits.map((digit, idx) => (
+                      <input
+                        key={idx}
+                        ref={(el) => { inputRefs.current[idx] = el; }}
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        maxLength={1}
+                        value={digit}
+                        onChange={(e) => handleDigitChange(idx, e.target.value)}
+                        onKeyDown={(e) => handleDigitKeyDown(idx, e)}
+                        className={`w-11 h-14 sm:w-12 sm:h-14 rounded-2xl bg-[#09090b] border text-center font-mono text-xl font-bold text-white transition-all focus:outline-none ${
+                          digit 
+                            ? 'border-white text-white shadow-[0_0_12px_rgba(255,255,255,0.15)] ring-1 ring-white/30' 
+                            : 'border-white/[0.12] hover:border-white/[0.24] focus:border-white focus:ring-2 focus:ring-white/20'
+                        }`}
+                      />
+                    ))}
+                  </div>
+
                   <button
                     type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 text-zinc-500 hover:text-zinc-300 transition-colors"
-                    tabIndex={-1}
+                    onClick={() => handleVerifyOutlookOtp()}
+                    disabled={loading || otpDigits.includes('')}
+                    className="w-full luxury-btn-white py-3.5 rounded-2xl text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
                   >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    {loading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin text-black" />
+                        <span>Verifying & Creating Account...</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Verify Outlook OTP & Create Account</span>
+                      </>
+                    )}
                   </button>
-                </div>
-              </div>
 
-              {/* Mandatory Confirm Password */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-[11px] font-semibold text-zinc-300 uppercase tracking-wider font-mono">
-                    Confirm Password <span className="text-rose-400">*</span>
-                  </label>
-                  {confirmPassword.length > 0 && (
-                    <span className={`text-[10px] font-mono ${doPasswordsMatch ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {doPasswordsMatch ? '✓ Passwords match' : '✕ Passwords do not match'}
-                    </span>
-                  )}
-                </div>
-                <div className="relative flex items-center">
-                  <KeyRound className="w-4 h-4 text-zinc-500 absolute left-3.5" />
-                  <input 
-                    type={showConfirmPassword ? 'text' : 'password'} 
-                    placeholder="Re-enter your password" 
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    required
-                    minLength={6}
-                    className={`w-full luxury-inset-sm rounded-xl pl-10 pr-10 py-2.5 text-sm text-white placeholder:text-zinc-600 focus:outline-none tracking-tight transition-colors ${
-                      confirmPassword.length > 0 && !doPasswordsMatch ? 'border-rose-500/50' : 'focus:border-white/[0.3]'
-                    }`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                    className="absolute right-3 text-zinc-500 hover:text-zinc-300 transition-colors"
-                    tabIndex={-1}
-                  >
-                    {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
+                  <div className="flex items-center justify-between pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setOtpSent(false)}
+                      className="text-xs text-zinc-500 hover:text-white transition-colors"
+                    >
+                      ← Edit details
+                    </button>
 
-              {/* Submit Button */}
-              <button 
-                type="submit" 
-                className="w-full luxury-btn-white py-3.5 rounded-2xl text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 mt-2" 
-                disabled={loading || !isEmailValidDomain || !email || !name.trim() || !isPasswordValid || !doPasswordsMatch}
-              >
-                {loading ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin text-black" />
-                    <span>Creating Your Single Student Account...</span>
-                  </>
-                ) : (
-                  <>
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>Create Single Student Account</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </>
-                )}
-              </button>
-            </form>
+                    <button
+                      type="button"
+                      onClick={() => handleSendOutlookOtp()}
+                      disabled={cooldown > 0 || loading}
+                      className="text-xs text-zinc-400 hover:text-white transition-colors inline-flex items-center gap-1.5 disabled:opacity-40"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
+                      <span>{cooldown > 0 ? `Resend (${cooldown}s)` : 'Resend OTP'}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           )}
 
           {/* TAB 2: SIGN IN (PURE FIREBASE AUTH) */}
@@ -372,7 +580,7 @@ export default function Login() {
                     <Mail className="w-4 h-4 text-zinc-500 absolute left-3.5" />
                     <input 
                       type="email" 
-                      placeholder={`student@${collegeDomain}`} 
+                      placeholder={`ch.sc.u4xxxxxxxx@${collegeDomain}`} 
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       required
@@ -462,7 +670,7 @@ export default function Login() {
         </div>
 
         <p className="text-[11px] text-zinc-600 font-mono tracking-tight">
-          Protected Institutional Gateway · Pure Firebase Authentication
+          Protected Institutional Gateway · Firebase & Outlook OTP
         </p>
 
       </div>
