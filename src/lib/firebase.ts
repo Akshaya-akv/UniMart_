@@ -1,11 +1,5 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import {
-  getFirestore,
-  initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
-  type Firestore,
-} from 'firebase/firestore';
+import { getDatabase } from 'firebase/database';
 import { 
   getAuth, 
   GoogleAuthProvider, 
@@ -30,7 +24,10 @@ const firebaseConfig = {
   storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || "",
   messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "",
   appId: import.meta.env.VITE_FIREBASE_APP_ID || "",
-  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || ""
+  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || "",
+  databaseURL:
+    import.meta.env.VITE_FIREBASE_DATABASE_URL ||
+    "https://unimart-503ac-default-rtdb.asia-southeast1.firebasedatabase.app"
 };
 
 export const isFirebaseConfigured = Boolean(
@@ -43,19 +40,7 @@ export const app = getApps().length === 0
   : getApp();
 
 export const auth = getAuth(app);
-
-let dbInstance: Firestore;
-try {
-  dbInstance = initializeFirestore(app, {
-    localCache: persistentLocalCache({
-      tabManager: persistentMultipleTabManager(),
-    }),
-  });
-} catch {
-  dbInstance = getFirestore(app);
-}
-export const db = dbInstance;
-
+export const rtdb = getDatabase(app);
 export const googleProvider = new GoogleAuthProvider();
 
 // Custom parameters to suggest college domain for Google auth if configured

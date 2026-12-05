@@ -192,7 +192,7 @@ export default function Home() {
           </div>
         ) : dbError ? (
           <div className="text-center py-14 px-6 rounded-3xl luxury-surface border border-amber-500/20 space-y-2">
-            <p className="text-base font-semibold text-amber-300">Firebase Firestore Setup Required</p>
+            <p className="text-base font-semibold text-amber-300">Realtime Database Rules Required</p>
             <p className="text-xs text-zinc-400 max-w-md mx-auto">{dbError}</p>
           </div>
         ) : listings.length > 0 ? (

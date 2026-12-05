@@ -395,7 +395,7 @@ export default function Chats() {
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">Campus Messages</h1>
           <p className="text-xs text-zinc-400 mt-1 tracking-tight">
-            End-to-end encrypted student conversations stored in Firebase Cloud Firestore.
+            End-to-end encrypted student conversations stored in Firebase Realtime Database.
           </p>
         </div>
         <span className="luxury-pill px-3 py-1 rounded-full text-[10px] font-mono text-emerald-300 inline-flex items-center gap-1.5 shrink-0">
@@ -407,7 +407,7 @@ export default function Chats() {
       {dbError ? (
         <div className="luxury-surface rounded-3xl p-8 text-center space-y-3 border border-amber-500/20">
           <AlertCircle className="w-8 h-8 text-amber-400 mx-auto" />
-          <h2 className="text-base font-semibold text-white">Cloud Firestore Setup Required</h2>
+          <h2 className="text-base font-semibold text-white">Realtime Database Rules Required</h2>
           <p className="text-xs text-zinc-400 max-w-md mx-auto">{dbError}</p>
         </div>
       ) : chats.length > 0 ? (

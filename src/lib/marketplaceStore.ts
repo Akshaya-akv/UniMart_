@@ -1,24 +1,18 @@
 import {
-  addDoc,
-  arrayRemove,
-  arrayUnion,
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
+  get,
   increment,
-  limit,
-  onSnapshot,
-  orderBy,
+  limitToLast,
+  onValue,
+  orderByChild,
+  push,
   query,
-  setDoc,
-  updateDoc,
-  where,
-  writeBatch,
+  ref,
+  remove,
+  set,
+  update,
   type Unsubscribe,
-} from 'firebase/firestore';
-import { db, isFirebaseConfigured } from './firebase';
+} from 'firebase/database';
+import { rtdb, isFirebaseConfigured } from './firebase';
 import {
   deriveChatAesKey,
   encryptMessage,
@@ -73,7 +67,7 @@ export interface ChatItem {
 
 const PROFILE_CACHE_TTL_MS = 5 * 60 * 1000;
 const LISTINGS_CACHE_TTL_MS = 30 * 1000;
-const PROFILE_SYNC_HASH_PREFIX = 'unimart_profile_sync_hash_v1_';
+const PROFILE_SYNC_HASH_PREFIX = 'unimart_rtdb_profile_sync_v1_';
 
 const profileCache = new Map<string, { data: Profile | null; fetchedAt: number }>();
 let listingsCache: { data: Listing[]; fetchedAt: number } | null = null;
@@ -88,9 +82,13 @@ function formatFirebaseStoreError(err: unknown): Error {
       ? String((err as { message?: unknown }).message)
       : String(err || 'Database error');
 
-  if (code === 'permission-denied' || msg.includes('PERMISSION_DENIED')) {
+  if (
+    code === 'PERMISSION_DENIED' ||
+    msg.toLowerCase().includes('permission_denied') ||
+    msg.toLowerCase().includes('permission denied')
+  ) {
     return new Error(
-      'Firebase Cloud Firestore is not enabled or rules deny access. Enable Cloud Firestore on project "unimart-503ac" and publish firestore.rules.'
+      'Realtime Database rules denied access. Paste the rules from database.rules.json into Firebase Console → Realtime Database → Rules and click Publish.'
     );
   }
   return new Error(msg);
@@ -107,8 +105,8 @@ export function invalidateListingsCache(): void {
 }
 
 // ============================================================================
-// Profiles (Firestore collection: profiles/{uid})
-// Optimized: skips redundant writes via local sync hash + caches reads for 5m
+// Profiles (RTDB: /profiles/$uid)
+// Optimized: skips redundant writes via local SHA-256 sync hash + 5m read cache
 // ============================================================================
 
 export async function upsertUserProfile(input: {
@@ -134,7 +132,6 @@ export async function upsertUserProfile(input: {
     ...(input.e2ee_key_fingerprint ? { e2ee_key_fingerprint: input.e2ee_key_fingerprint } : {}),
   };
 
-  // Avoid a Firestore write on every page refresh if nothing changed
   const syncHash = await sha256Hex(JSON.stringify(syncPayload));
   const hashKey = `${PROFILE_SYNC_HASH_PREFIX}${input.id}`;
   try {
@@ -142,19 +139,15 @@ export async function upsertUserProfile(input: {
       return;
     }
   } catch {
-    // Proceed to sync if storage is unavailable
+    // Proceed if localStorage unavailable
   }
 
-  await setDoc(
-    doc(db, 'profiles', input.id),
-    {
-      ...syncPayload,
-      role: 'student',
-      trust_score: 5.0,
-      updated_at: new Date().toISOString(),
-    },
-    { merge: true }
-  );
+  await update(ref(rtdb, `profiles/${input.id}`), {
+    ...syncPayload,
+    role: 'student',
+    trust_score: 5.0,
+    updated_at: new Date().toISOString(),
+  });
 
   profileCache.delete(input.id);
   try {
@@ -172,14 +165,27 @@ export async function getProfileById(userId: string, forceRefresh = false): Prom
     return cached.data;
   }
 
-  const snap = await getDoc(doc(db, 'profiles', userId));
-  const data = snap.exists() ? ({ id: snap.id, ...snap.data() } as Profile) : null;
-  profileCache.set(userId, { data, fetchedAt: Date.now() });
-  return data;
+  try {
+    const snap = await get(ref(rtdb, `profiles/${userId}`));
+    if (!snap.exists()) {
+      profileCache.set(userId, { data: null, fetchedAt: Date.now() });
+      return null;
+    }
+    const raw = snap.val() as Profile & { saved_listings?: Record<string, boolean> };
+    const profile: Profile = {
+      ...raw,
+      id: userId,
+      saved_listing_ids: raw.saved_listings ? Object.keys(raw.saved_listings) : [],
+    };
+    profileCache.set(userId, { data: profile, fetchedAt: Date.now() });
+    return profile;
+  } catch (err) {
+    throw formatFirebaseStoreError(err);
+  }
 }
 
 // ============================================================================
-// Listings (Firestore collection: listings/{listingId})
+// Listings (RTDB: /listings/$listingId)
 // Strictly real user-posted products — zero mocked/mimicked listings.
 // ============================================================================
 
@@ -203,15 +209,20 @@ export async function getActiveListings(filters?: {
   } else {
     try {
       const q = query(
-        collection(db, 'listings'),
-        orderBy('created_at', 'desc'),
-        limit(pageSize)
+        ref(rtdb, 'listings'),
+        orderByChild('created_at'),
+        limitToLast(pageSize)
       );
-      const snap = await getDocs(q);
-      items = snap.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<Listing, 'id'>),
-      }));
+      const snap = await get(q);
+      const list: Listing[] = [];
+      snap.forEach((child) => {
+        if (child.key) {
+          list.push({ id: child.key, ...(child.val() as Omit<Listing, 'id'>) });
+        }
+      });
+      items = list.sort(
+        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+      );
       if (pageSize <= 24) {
         listingsCache = { data: items, fetchedAt: Date.now() };
       }
@@ -229,12 +240,12 @@ export async function getActiveListings(filters?: {
     filtered = filtered.filter((item) => item.type === filters.type);
   }
   if (filters?.search) {
-    const q = filters.search.toLowerCase();
+    const term = filters.search.toLowerCase();
     filtered = filtered.filter(
       (item) =>
-        item.title.toLowerCase().includes(q) ||
-        item.description.toLowerCase().includes(q) ||
-        (item.course_code || '').toLowerCase().includes(q)
+        item.title.toLowerCase().includes(term) ||
+        item.description.toLowerCase().includes(term) ||
+        (item.course_code || '').toLowerCase().includes(term)
     );
   }
   if (filters?.userId) {
@@ -251,9 +262,9 @@ export async function getListingById(id: string): Promise<Listing | null> {
   if (cachedHit) return cachedHit;
 
   try {
-    const snap = await getDoc(doc(db, 'listings', id));
+    const snap = await get(ref(rtdb, `listings/${id}`));
     if (!snap.exists()) return null;
-    return { id: snap.id, ...(snap.data() as Omit<Listing, 'id'>) };
+    return { id, ...(snap.val() as Omit<Listing, 'id'>) };
   } catch (err) {
     throw formatFirebaseStoreError(err);
   }
@@ -298,10 +309,11 @@ export async function createListingItem(input: {
   };
 
   try {
-    const docRef = await addDoc(collection(db, 'listings'), basePayload);
-    const created: Listing = { id: docRef.id, ...basePayload };
+    const newRef = push(ref(rtdb, 'listings'));
+    if (!newRef.key) throw new Error('Failed to generate listing key.');
+    await set(newRef, basePayload);
     invalidateListingsCache();
-    return created;
+    return { id: newRef.key, ...basePayload };
   } catch (err) {
     throw formatFirebaseStoreError(err);
   }
@@ -314,13 +326,13 @@ export async function deleteListingItem(listingId: string, userId: string): Prom
   }
 
   try {
-    const ref = doc(db, 'listings', listingId);
-    const snap = await getDoc(ref);
+    const targetRef = ref(rtdb, `listings/${listingId}`);
+    const snap = await get(targetRef);
     if (!snap.exists()) return;
-    if (snap.data()?.user_id !== userId) {
+    if (snap.val()?.user_id !== userId) {
       throw new Error('Only the product lister can delete this listing.');
     }
-    await deleteDoc(ref);
+    await remove(targetRef);
     invalidateListingsCache();
   } catch (err) {
     throw formatFirebaseStoreError(err);
@@ -328,7 +340,7 @@ export async function deleteListingItem(listingId: string, userId: string): Prom
 }
 
 // ============================================================================
-// Saved Wishlist (stored on profiles/{uid}.saved_listing_ids)
+// Saved Wishlist (RTDB: /profiles/$uid/saved_listings/$listingId)
 // ============================================================================
 
 export function isListingSavedLocally(userId: string, listingId: string): boolean {
@@ -342,12 +354,9 @@ export async function toggleSavedListing(userId: string, listingId: string): Pro
   const currentlySaved = Boolean(profile?.saved_listing_ids?.includes(listingId));
 
   try {
-    await setDoc(
-      doc(db, 'profiles', userId),
-      {
-        saved_listing_ids: currentlySaved ? arrayRemove(listingId) : arrayUnion(listingId),
-      },
-      { merge: true }
+    await set(
+      ref(rtdb, `profiles/${userId}/saved_listings/${listingId}`),
+      currentlySaved ? null : true
     );
     profileCache.delete(userId);
     return !currentlySaved;
@@ -367,18 +376,21 @@ export async function getSavedListings(userId: string): Promise<Listing[]> {
 }
 
 // ============================================================================
-// Academic Notes (Firestore collection: notes/{noteId})
+// Academic Notes (RTDB: /notes/$noteId)
 // ============================================================================
 
 export async function getNotesList(search?: string): Promise<NoteItem[]> {
   assertFirebaseReady();
   try {
-    const q = query(collection(db, 'notes'), orderBy('upvotes', 'desc'), limit(30));
-    const snap = await getDocs(q);
-    let items = snap.docs.map((d) => ({
-      id: d.id,
-      ...(d.data() as Omit<NoteItem, 'id'>),
-    }));
+    const q = query(ref(rtdb, 'notes'), orderByChild('upvotes'), limitToLast(30));
+    const snap = await get(q);
+    let items: NoteItem[] = [];
+    snap.forEach((child) => {
+      if (child.key) {
+        items.push({ id: child.key, ...(child.val() as Omit<NoteItem, 'id'>) });
+      }
+    });
+    items.sort((a, b) => b.upvotes - a.upvotes);
 
     if (search) {
       const term = search.toLowerCase();
@@ -424,8 +436,10 @@ export async function createNoteItem(input: {
   };
 
   try {
-    const docRef = await addDoc(collection(db, 'notes'), payload);
-    return { id: docRef.id, ...payload };
+    const newRef = push(ref(rtdb, 'notes'));
+    if (!newRef.key) throw new Error('Failed to generate note key.');
+    await set(newRef, payload);
+    return { id: newRef.key, ...payload };
   } catch (err) {
     throw formatFirebaseStoreError(err);
   }
@@ -433,21 +447,23 @@ export async function createNoteItem(input: {
 
 export async function upvoteNoteItem(noteId: string, _currentUpvotes: number): Promise<void> {
   assertFirebaseReady();
-  await updateDoc(doc(db, 'notes', noteId), { upvotes: increment(1) });
+  await update(ref(rtdb, `notes/${noteId}`), { upvotes: increment(1) });
 }
 
 export async function incrementNoteDownloads(noteId: string, _currentDownloads: number): Promise<void> {
   assertFirebaseReady();
-  await updateDoc(doc(db, 'notes', noteId), { downloads: increment(1) });
+  await update(ref(rtdb, `notes/${noteId}`), { downloads: increment(1) });
 }
 
 // ============================================================================
-// Real-Time E2E Encrypted Chats (Firestore: chats/{chatId}/messages/{msgId})
+// Real-Time E2E Encrypted Chats (RTDB)
 // Optimizations:
-// 1. Deterministic chatId = sorted(buyerId, sellerId) + listingId (O(1) lookup)
-// 2. Subcollection messages with limit(40) + delta onSnapshot listeners
-// 3. writeBatch atomic writes (message doc + parent chat summary in 1 batch)
-// 4. ECDH P-256 + SHA-256 derived AES-256-GCM encryption
+// 1. Separated paths (/user_chats, /chat_meta, /chat_messages) so listing chats
+//    never downloads full message history (only inbox summaries).
+// 2. Deterministic chatId = sorted(buyerId, sellerId)__listingId (O(1) lookup).
+// 3. limitToLast(40) real-time subscription on /chat_messages/$chatId.
+// 4. Atomic multi-path update() writes message + both users' inbox previews in 1 round-trip.
+// 5. ECDH P-256 + SHA-256 key derivation & integrity hash + AES-256-GCM encryption.
 // ============================================================================
 
 export function buildDeterministicChatId(
@@ -487,13 +503,12 @@ export async function startOrOpenChat(input: {
   }
 
   const chatId = buildDeterministicChatId(input.buyerId, input.sellerId, input.listingId);
-  const chatRef = doc(db, 'chats', chatId);
 
   try {
-    const existingSnap = await getDoc(chatRef);
+    const existingSnap = await get(ref(rtdb, `user_chats/${input.buyerId}/${chatId}`));
     if (existingSnap.exists()) {
       return formatChatForUser(
-        { id: existingSnap.id, ...(existingSnap.data() as Omit<ChatItem, 'id'>) },
+        { id: chatId, ...(existingSnap.val() as Omit<ChatItem, 'id'>) },
         input.buyerId
       );
     }
@@ -517,7 +532,21 @@ export async function startOrOpenChat(input: {
       };
     }
 
-    const payload: Omit<ChatItem, 'id'> = {
+    const now = new Date().toISOString();
+
+    // 1. Write chat_meta first so security rules verify participants on multi-path update
+    await set(ref(rtdb, `chat_meta/${chatId}`), {
+      buyer_id: input.buyerId,
+      seller_id: input.sellerId,
+      participants: {
+        [input.buyerId]: true,
+        [input.sellerId]: true,
+      },
+      participant_keys: participantKeys,
+      created_at: now,
+    });
+
+    const inboxSummary: Omit<ChatItem, 'id'> = {
       listing_id: input.listingId,
       listing_title: input.listingTitle,
       buyer_id: input.buyerId,
@@ -526,11 +555,16 @@ export async function startOrOpenChat(input: {
       seller_name: input.sellerName,
       participants: [input.buyerId, input.sellerId],
       participant_keys: participantKeys,
-      updated_at: new Date().toISOString(),
+      updated_at: now,
     };
 
-    await setDoc(chatRef, payload);
-    return formatChatForUser({ id: chatId, ...payload }, input.buyerId);
+    // 2. Write both participants' inbox summaries in one atomic update
+    await update(ref(rtdb), {
+      [`user_chats/${input.buyerId}/${chatId}`]: inboxSummary,
+      [`user_chats/${input.sellerId}/${chatId}`]: inboxSummary,
+    });
+
+    return formatChatForUser({ id: chatId, ...inboxSummary }, input.buyerId);
   } catch (err) {
     throw formatFirebaseStoreError(err);
   }
@@ -542,17 +576,23 @@ export function subscribeToUserChats(
   onError: (err: Error) => void
 ): Unsubscribe {
   const q = query(
-    collection(db, 'chats'),
-    where('participants', 'array-contains', userId),
-    limit(30)
+    ref(rtdb, `user_chats/${userId}`),
+    orderByChild('updated_at'),
+    limitToLast(30)
   );
 
-  return onSnapshot(
+  return onValue(
     q,
     (snap) => {
-      const list = snap.docs
-        .map((d) => formatChatForUser({ id: d.id, ...(d.data() as Omit<ChatItem, 'id'>) }, userId))
-        .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
+      const list: ChatItem[] = [];
+      snap.forEach((child) => {
+        if (child.key) {
+          list.push(
+            formatChatForUser({ id: child.key, ...(child.val() as Omit<ChatItem, 'id'>) }, userId)
+          );
+        }
+      });
+      list.sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
       onChats(list);
     },
     (err) => {
@@ -568,20 +608,24 @@ export function subscribeToChatMessages(
   onError: (err: Error) => void
 ): Unsubscribe {
   const q = query(
-    collection(db, 'chats', chatId, 'messages'),
-    orderBy('created_at', 'desc'),
-    limit(pageLimit)
+    ref(rtdb, `chat_messages/${chatId}`),
+    orderByChild('created_at'),
+    limitToLast(pageLimit)
   );
 
-  return onSnapshot(
+  return onValue(
     q,
     (snap) => {
-      const msgs = snap.docs
-        .map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<EncryptedChatMessage, 'id'>),
-        }))
-        .reverse();
+      const msgs: EncryptedChatMessage[] = [];
+      snap.forEach((child) => {
+        if (child.key) {
+          msgs.push({
+            id: child.key,
+            ...(child.val() as Omit<EncryptedChatMessage, 'id'>),
+          });
+        }
+      });
+      msgs.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
       onMessages(msgs);
     },
     (err) => {
@@ -603,14 +647,14 @@ export async function resolvePeerPublicKey(
 
   const peerProfile = await getProfileById(peerId, true);
   if (peerProfile?.e2ee_public_key && peerProfile?.e2ee_key_fingerprint) {
-    // Cache peer's public key onto the chat doc so future opens avoid extra profile reads
     const keyInfo = {
       publicJwk: peerProfile.e2ee_public_key,
       fingerprint: peerProfile.e2ee_key_fingerprint,
     };
-    void updateDoc(doc(db, 'chats', chat.id), {
-      [`participant_keys.${peerId}`]: keyInfo,
-    }).catch(() => { });
+    void update(ref(rtdb), {
+      [`user_chats/${myUid}/${chat.id}/participant_keys/${peerId}`]: keyInfo,
+      [`chat_meta/${chat.id}/participant_keys/${peerId}`]: keyInfo,
+    }).catch(() => {});
     return keyInfo;
   }
 
@@ -639,38 +683,44 @@ export async function sendEncryptedChatMessage(
   const createdAt = new Date().toISOString();
   const encrypted = await encryptMessage(aesKey, cleanText, senderId, createdAt);
 
-  // Atomic batched write: message doc + parent chat preview in 1 write round-trip
-  const batch = writeBatch(db);
-  const messageRef = doc(collection(db, 'chats', chat.id, 'messages'));
-  const chatRef = doc(db, 'chats', chat.id);
+  const msgRef = push(ref(rtdb, `chat_messages/${chat.id}`));
+  if (!msgRef.key) {
+    throw new Error('Failed to generate encrypted message key.');
+  }
 
-  batch.set(messageRef, {
+  const msgPayload = {
     sender_id: senderId,
     ciphertext: encrypted.ciphertext,
     iv: encrypted.iv,
     sha256: encrypted.sha256,
     e2ee_v: encrypted.e2ee_v,
     created_at: createdAt,
-  });
+  };
 
-  batch.set(
-    chatRef,
-    {
-      last_message_ct: encrypted.ciphertext,
-      last_message_iv: encrypted.iv,
-      last_message_sha256: encrypted.sha256,
-      last_message_sender: senderId,
-      [`participant_keys.${senderId}`]: {
-        publicJwk: myIdentity.publicJwk,
-        fingerprint: myIdentity.fingerprint,
-      },
-      updated_at: createdAt,
-    },
-    { merge: true }
-  );
+  const myKeyInfo = {
+    publicJwk: myIdentity.publicJwk,
+    fingerprint: myIdentity.fingerprint,
+  };
+
+  // Atomic multi-path RTDB write: message + both participants' chat previews in 1 round-trip
+  const updates: Record<string, unknown> = {
+    [`chat_messages/${chat.id}/${msgRef.key}`]: msgPayload,
+    [`user_chats/${chat.buyer_id}/${chat.id}/last_message_ct`]: encrypted.ciphertext,
+    [`user_chats/${chat.buyer_id}/${chat.id}/last_message_iv`]: encrypted.iv,
+    [`user_chats/${chat.buyer_id}/${chat.id}/last_message_sha256`]: encrypted.sha256,
+    [`user_chats/${chat.buyer_id}/${chat.id}/last_message_sender`]: senderId,
+    [`user_chats/${chat.buyer_id}/${chat.id}/updated_at`]: createdAt,
+    [`user_chats/${chat.buyer_id}/${chat.id}/participant_keys/${senderId}`]: myKeyInfo,
+    [`user_chats/${chat.seller_id}/${chat.id}/last_message_ct`]: encrypted.ciphertext,
+    [`user_chats/${chat.seller_id}/${chat.id}/last_message_iv`]: encrypted.iv,
+    [`user_chats/${chat.seller_id}/${chat.id}/last_message_sha256`]: encrypted.sha256,
+    [`user_chats/${chat.seller_id}/${chat.id}/last_message_sender`]: senderId,
+    [`user_chats/${chat.seller_id}/${chat.id}/updated_at`]: createdAt,
+    [`user_chats/${chat.seller_id}/${chat.id}/participant_keys/${senderId}`]: myKeyInfo,
+  };
 
   try {
-    await batch.commit();
+    await update(ref(rtdb), updates);
   } catch (err) {
     throw formatFirebaseStoreError(err);
   }
