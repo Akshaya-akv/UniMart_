@@ -206,7 +206,7 @@ export default function ListingDetails() {
 
             <div className="flex gap-2.5 pt-1">
               {isOwner ? (
-                <button 
+                <button
                   onClick={async () => {
                     if (!session?.user.id) return;
                     if (!window.confirm(`Delete "${listing.title}" from UniMart?`)) return;
@@ -233,28 +233,32 @@ export default function ListingDetails() {
                 </button>
               ) : (
                 <>
-                  <button 
+                  <button
                     onClick={async () => {
                       if (!session?.user.id) {
                         toast.error('Please sign in to message the seller.');
                         return;
                       }
-                      const chat = await startOrOpenChat({
-                        buyerId: session.user.id,
-                        buyerName: session.user.displayName || session.user.email?.split('@')[0] || 'Campus Buyer',
-                        sellerId: listing.user_id,
-                        sellerName,
-                        listingId: listing.id,
-                        listingTitle: listing.title,
-                      });
-                      navigate(`/chats?chatId=${encodeURIComponent(chat.id)}`);
+                      try {
+                        const chat = await startOrOpenChat({
+                          buyerId: session.user.id,
+                          buyerName: session.user.displayName || session.user.email?.split('@')[0] || 'Campus Buyer',
+                          sellerId: listing.user_id,
+                          sellerName,
+                          listingId: listing.id,
+                          listingTitle: listing.title,
+                        });
+                        navigate(`/chats?chatId=${encodeURIComponent(chat.id)}`);
+                      } catch (err: any) {
+                        toast.error(err?.message || 'Unable to start encrypted chat.');
+                      }
                     }}
                     className="flex-1 luxury-btn-white py-3 rounded-2xl text-xs font-semibold flex items-center justify-center gap-2"
                   >
                     <MessageCircle className="w-4 h-4 stroke-[2.5]" />
                     <span>Message Seller</span>
                   </button>
-                  <button 
+                  <button
                     onClick={() => toast.success('Report submitted for campus moderation.')}
                     className="w-11 h-11 rounded-2xl luxury-pill flex items-center justify-center text-zinc-400 hover:text-red-400 transition-colors shrink-0"
                     title="Report Listing"

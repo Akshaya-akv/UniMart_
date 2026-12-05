@@ -1,5 +1,11 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getFirestore } from 'firebase/firestore';
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  type Firestore,
+} from 'firebase/firestore';
 import { 
   getAuth, 
   GoogleAuthProvider, 
@@ -37,7 +43,19 @@ export const app = getApps().length === 0
   : getApp();
 
 export const auth = getAuth(app);
-export const db = getFirestore(app);
+
+let dbInstance: Firestore;
+try {
+  dbInstance = initializeFirestore(app, {
+    localCache: persistentLocalCache({
+      tabManager: persistentMultipleTabManager(),
+    }),
+  });
+} catch {
+  dbInstance = getFirestore(app);
+}
+export const db = dbInstance;
+
 export const googleProvider = new GoogleAuthProvider();
 
 // Custom parameters to suggest college domain for Google auth if configured

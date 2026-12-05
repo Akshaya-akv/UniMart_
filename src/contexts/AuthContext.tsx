@@ -13,6 +13,7 @@ import {
   isFirebaseConfigured
 } from '../lib/firebase';
 import { upsertUserProfile } from '../lib/marketplaceStore';
+import { ensureUserE2EEKeys } from '../lib/e2ee';
 
 export interface AppUser {
   id: string;
@@ -98,15 +99,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setSession({ user: appUser });
         setLoading(false);
 
-        // Sync profile in the background so session load is never blocked
-        void upsertUserProfile({
-          id: fbUser.uid,
-          name: appUser.displayName || 'Campus Student',
-          email: fbUser.email,
-          college_verified: true,
-        }).catch((syncErr) => {
-          console.warn('Profiles sync:', syncErr);
-        });
+        // Generate/ensure on-device E2EE ECDH keypair and sync public key in background
+        void ensureUserE2EEKeys(fbUser.uid)
+          .then((identity) =>
+            upsertUserProfile({
+              id: fbUser.uid,
+              name: appUser.displayName || 'Campus Student',
+              email: fbUser.email,
+              college_verified: true,
+              e2ee_public_key: identity.publicJwk,
+              e2ee_key_fingerprint: identity.fingerprint,
+            })
+          )
+          .catch((syncErr) => {
+            console.warn('Profiles/E2EE sync:', syncErr);
+          });
       } else {
         setUser(null);
         setSession(null);
@@ -146,15 +153,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
 
-    // 3. Synchronize user profile in background so account creation returns immediately
-    void upsertUserProfile({
-      id: cred.user.uid,
-      name: displayName,
-      email: trimmedEmail,
-      college_verified: true,
-    }).catch((profileErr) => {
-      console.warn('Profile sync:', profileErr);
-    });
+    // 3. Generate E2EE keypair & sync profile in background
+    void ensureUserE2EEKeys(cred.user.uid)
+      .then((identity) =>
+        upsertUserProfile({
+          id: cred.user.uid,
+          name: displayName,
+          email: trimmedEmail,
+          college_verified: true,
+          e2ee_public_key: identity.publicJwk,
+          e2ee_key_fingerprint: identity.fingerprint,
+        })
+      )
+      .catch((profileErr) => {
+        console.warn('Profile sync:', profileErr);
+      });
 
     // 4. Update local user state immediately
     const appUser: AppUser = {

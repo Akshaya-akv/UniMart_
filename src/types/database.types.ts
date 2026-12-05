@@ -36,4 +36,7 @@ export interface Profile {
   points: number;
   sustainability_score: number;
   trust_score: number;
+  saved_listing_ids?: string[];
+  e2ee_public_key?: JsonWebKey;
+  e2ee_key_fingerprint?: string;
 }

@@ -8,7 +8,7 @@ service cloud.firestore {
         && request.auth.token.email.matches('.*@ch\\.students\\.amrita\\.edu$');
     }
 
-    // Student profiles (one document per Firebase UID)
+    // Student profiles (one document per Firebase UID + E2EE public key)
     match /profiles/{userId} {
       allow read: if isCampusUser();
       allow create, update: if isCampusUser() && request.auth.uid == userId;
@@ -29,12 +29,20 @@ service cloud.firestore {
       allow delete: if isCampusUser() && resource.data.user_id == request.auth.uid;
     }
 
-    // Peer-to-peer chats
+    // E2E encrypted peer-to-peer chats & message subcollection
     match /chats/{chatId} {
-      allow read, write: if isCampusUser()
+      allow read, update: if isCampusUser()
         && request.auth.uid in resource.data.participants;
       allow create: if isCampusUser()
         && request.auth.uid in request.resource.data.participants;
+
+      match /messages/{messageId} {
+        allow read: if isCampusUser()
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants;
+        allow create: if isCampusUser()
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants
+          && request.resource.data.sender_id == request.auth.uid;
+      }
     }
   }
 }

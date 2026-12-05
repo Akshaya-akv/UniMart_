@@ -13,6 +13,7 @@ export default function Home() {
   const [searchQuery, setSearchQuery] = useState('');
   const [listings, setListings] = useState<Listing[]>([]);
   const [loading, setLoading] = useState(true);
+  const [dbError, setDbError] = useState<string | null>(null);
 
   useEffect(() => {
     fetchListings();
@@ -20,11 +21,13 @@ export default function Home() {
 
   const fetchListings = async () => {
     setLoading(true);
+    setDbError(null);
     try {
       const data = await getActiveListings({ category: activeCategory });
       setListings(data);
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error fetching listings:', error);
+      setDbError(error?.message || 'Unable to load listings from Firebase.');
     } finally {
       setLoading(false);
     }
@@ -41,10 +44,10 @@ export default function Home() {
 
   return (
     <div className="space-y-16 pb-20 pt-4 md:pt-10">
-      
+
       {/* Hero Section — Titanium Sheen & Apple Pro Keynote Aesthetic */}
       <section className="flex flex-col items-center text-center space-y-7 max-w-3xl mx-auto">
-        
+
         {/* Status Pill */}
         <div className="luxury-pill px-4 py-1.5 rounded-full inline-flex items-center gap-2 text-xs font-mono text-zinc-300 font-medium">
           <span className="w-2 h-2 rounded-full bg-emerald-400 relative">
@@ -70,21 +73,21 @@ export default function Home() {
           {/* Subtle Ambient Radial Glow behind Search Console on Focus/Hover */}
           <div className="absolute -inset-1 rounded-full bg-gradient-to-r from-sky-500/15 via-white/10 to-emerald-500/15 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-700 blur-xl -z-10" />
 
-          <form 
-            onSubmit={handleSearchSubmit} 
+          <form
+            onSubmit={handleSearchSubmit}
             className="w-full flex items-center bg-[#09090b]/80 backdrop-blur-xl border border-white/[0.12] hover:border-white/[0.24] focus-within:border-white/[0.4] focus-within:ring-2 focus-within:ring-white/10 transition-all rounded-full pl-4 pr-1.5 py-1.5 shadow-[0_8px_32px_rgba(0,0,0,0.8)]"
           >
             <Search className="w-4 h-4 text-zinc-400 shrink-0 mr-3" />
-            <input 
+            <input
               ref={searchInputRef}
-              type="text" 
+              type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search course codes (CS201), textbooks, electronics..." 
+              placeholder="Search course codes (CS201), textbooks, electronics..."
               className="flex-1 bg-transparent text-white placeholder:text-zinc-500 focus:outline-none text-sm tracking-tight py-2 min-w-0"
             />
-            <button 
-              type="submit" 
+            <button
+              type="submit"
               className="h-10 px-6 rounded-full bg-white text-black font-semibold text-xs tracking-tight hover:bg-zinc-200 active:scale-[0.98] transition-all shrink-0 flex items-center justify-center shadow-sm select-none"
             >
               Search
@@ -141,7 +144,7 @@ export default function Home() {
           </div>
 
           {/* Quick List Action */}
-          <button 
+          <button
             onClick={() => navigate('/create')}
             className="luxury-btn-white px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
           >
@@ -154,23 +157,21 @@ export default function Home() {
         <div className="p-1.5 rounded-2xl luxury-inset-sm flex gap-1.5 overflow-x-auto scrollbar-hide">
           <button
             onClick={() => setActiveCategory('All')}
-            className={`px-4 py-2 rounded-xl text-xs font-medium transition-all duration-150 whitespace-nowrap ${
-              activeCategory === 'All'
-                ? 'bg-white text-black font-semibold shadow-sm'
-                : 'text-zinc-400 hover:text-white hover:bg-white/[0.05]'
-            }`}
+            className={`px-4 py-2 rounded-xl text-xs font-medium transition-all duration-150 whitespace-nowrap ${activeCategory === 'All'
+              ? 'bg-white text-black font-semibold shadow-sm'
+              : 'text-zinc-400 hover:text-white hover:bg-white/[0.05]'
+              }`}
           >
             All Categories
           </button>
           {CATEGORIES.map(cat => (
-            <button 
+            <button
               key={cat}
               onClick={() => setActiveCategory(cat)}
-              className={`px-4 py-2 rounded-xl text-xs font-medium transition-all duration-150 whitespace-nowrap ${
-                activeCategory === cat
-                  ? 'bg-white text-black font-semibold shadow-sm'
-                  : 'text-zinc-400 hover:text-white hover:bg-white/[0.05]'
-              }`}
+              className={`px-4 py-2 rounded-xl text-xs font-medium transition-all duration-150 whitespace-nowrap ${activeCategory === cat
+                ? 'bg-white text-black font-semibold shadow-sm'
+                : 'text-zinc-400 hover:text-white hover:bg-white/[0.05]'
+                }`}
             >
               {cat}
             </button>
@@ -188,6 +189,11 @@ export default function Home() {
                 <div className="h-4 w-1/2 bg-zinc-800/50 rounded" />
               </div>
             ))}
+          </div>
+        ) : dbError ? (
+          <div className="text-center py-14 px-6 rounded-3xl luxury-surface border border-amber-500/20 space-y-2">
+            <p className="text-base font-semibold text-amber-300">Firebase Firestore Setup Required</p>
+            <p className="text-xs text-zinc-400 max-w-md mx-auto">{dbError}</p>
           </div>
         ) : listings.length > 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -210,7 +216,7 @@ export default function Home() {
             <p className="text-xs text-zinc-400 max-w-sm mx-auto mb-6">
               Be the first student to list something in this category or check back later!
             </p>
-            <button 
+            <button
               onClick={() => navigate('/create')}
               className="luxury-btn-white px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-2"
             >
