@@ -12,7 +12,7 @@ import {
   sendPasswordResetEmail,
   isFirebaseConfigured
 } from '../lib/firebase';
-import { supabase } from '../lib/supabase';
+import { upsertUserProfile } from '../lib/marketplaceStore';
 
 export interface AppUser {
   id: string;
@@ -89,16 +89,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUser(appUser);
         setSession({ user: appUser });
 
-        // Synchronize with database profiles table (Supabase used strictly for database storage)
+        // Synchronize student profile into Cloud Firestore (profiles/{uid})
         try {
-          await supabase.from('profiles').upsert({
+          await upsertUserProfile({
             id: fbUser.uid,
-            name: appUser.displayName,
+            name: appUser.displayName || 'Campus Student',
             email: fbUser.email,
-            college_verified: true
-          }, { onConflict: 'id' });
+            college_verified: true,
+          });
         } catch (syncErr) {
-          console.warn('Profiles table sync:', syncErr);
+          console.warn('Profiles sync:', syncErr);
         }
       } else {
         setUser(null);
@@ -136,14 +136,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
 
-    // 3. Synchronize user profile into PostgreSQL database
+    // 3. Synchronize user profile into Cloud Firestore (profiles/{uid})
     try {
-      await supabase.from('profiles').upsert({
+      await upsertUserProfile({
         id: cred.user.uid,
         name: displayName,
         email: trimmedEmail,
         college_verified: true,
-      }, { onConflict: 'id' });
+      });
     } catch (profileErr) {
       console.warn('Profile sync:', profileErr);
     }

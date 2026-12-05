@@ -1,17 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
-import { supabase } from '@/lib/supabase';
+import { getUserChats, type ChatItem as Chat } from '@/lib/marketplaceStore';
 import { ArrowLeft, Loader2, Send, ShieldCheck } from 'lucide-react';
-
-type Chat = {
-  id: string;
-  listing_id: string;
-  buyer_id: string;
-  seller_id: string;
-  other_user?: { name: string; avatar_url: string };
-  last_message?: string;
-  updated_at: string;
-};
 
 export default function Chats() {
   const { session } = useAuth();
@@ -55,25 +45,11 @@ export default function Chats() {
   }, [session]);
 
   const fetchChats = async () => {
+    if (!session?.user.id) return;
     setLoading(true);
     try {
-      const { data, error } = await supabase
-        .from('chats')
-        .select(`*, buyer:profiles!chats_buyer_id_fkey(name), seller:profiles!chats_seller_id_fkey(name)`)
-        .or(`buyer_id.eq.${session?.user.id},seller_id.eq.${session?.user.id}`)
-        .order('updated_at', { ascending: false });
-
-      if (error) throw error;
-      
-      if (data && data.length > 0) {
-        const formattedChats = data.map((chat: any) => ({
-          ...chat,
-          other_user: chat.buyer_id === session?.user.id ? chat.seller : chat.buyer
-        }));
-        setChats(formattedChats);
-      } else {
-        setChats(mockChats);
-      }
+      const data = await getUserChats(session.user.id);
+      setChats(data.length > 0 ? data : mockChats);
     } catch (error) {
       console.error('Error fetching chats:', error);
       setChats(mockChats);

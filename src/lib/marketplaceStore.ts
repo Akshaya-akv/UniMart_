@@ -1,4 +1,19 @@
-import { supabase, isSupabaseConfigured } from './supabase';
+import {
+  addDoc,
+  arrayRemove,
+  arrayUnion,
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  increment,
+  orderBy,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import { db, isFirebaseConfigured } from './firebase';
 import { MOCK_LISTINGS } from './mockData';
 import type { Listing, ListingType, Profile } from '@/types/database.types';
 
@@ -18,24 +33,71 @@ export interface NoteItem {
   profiles?: { name: string };
 }
 
+export interface ChatItem {
+  id: string;
+  listing_id: string;
+  buyer_id: string;
+  seller_id: string;
+  other_user?: { name: string; avatar_url: string };
+  last_message?: string;
+  updated_at: string;
+}
+
 const LISTINGS_STORAGE_KEY = 'unimart_listings_v1';
 const NOTES_STORAGE_KEY = 'unimart_notes_v1';
+const PROFILES_STORAGE_KEY = 'unimart_profiles_v1';
 const SAVED_PREFIX = 'unimart_saved_v1_';
 
-let supabaseOffline = !isSupabaseConfigured;
+let firestoreUnavailable = !isFirebaseConfigured;
 
-function isNetworkFailure(err: unknown): boolean {
+function handleFirestoreError(err: unknown, context: string): void {
+  const code =
+    err && typeof err === 'object' && 'code' in err
+      ? String((err as { code?: unknown }).code)
+      : '';
   const msg =
     err && typeof err === 'object' && 'message' in err
       ? String((err as { message?: unknown }).message)
       : String(err || '');
-  return (
-    msg.includes('Failed to fetch') ||
-    msg.includes('NetworkError') ||
-    msg.includes('Load failed') ||
-    msg.includes('ENOTFOUND') ||
-    err instanceof TypeError
-  );
+
+  if (
+    code === 'permission-denied' ||
+    code === 'unavailable' ||
+    code === 'unimplemented' ||
+    msg.includes('PERMISSION_DENIED')
+  ) {
+    firestoreUnavailable = true;
+  }
+  console.warn(`[Firebase Store] ${context}, falling back to local cache:`, code || msg);
+}
+
+function generateId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+    return crypto.randomUUID();
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function readStorage<T>(key: string, fallback: () => T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) {
+      const seeded = fallback();
+      window.localStorage.setItem(key, JSON.stringify(seeded));
+      return seeded;
+    }
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback();
+  }
+}
+
+function writeStorage<T>(key: string, value: T): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 function seedListings(): Listing[] {
@@ -60,29 +122,6 @@ function seedListings(): Listing[] {
       college_verified: item.isVerified,
     },
   }));
-}
-
-function readLocalListings(): Listing[] {
-  try {
-    const raw = window.localStorage.getItem(LISTINGS_STORAGE_KEY);
-    if (!raw) {
-      const seeded = seedListings();
-      window.localStorage.setItem(LISTINGS_STORAGE_KEY, JSON.stringify(seeded));
-      return seeded;
-    }
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : seedListings();
-  } catch {
-    return seedListings();
-  }
-}
-
-function writeLocalListings(items: Listing[]): void {
-  try {
-    window.localStorage.setItem(LISTINGS_STORAGE_KEY, JSON.stringify(items));
-  } catch {
-    // Ignore storage quota errors
-  }
 }
 
 function seedNotes(): NoteItem[] {
@@ -118,28 +157,76 @@ function seedNotes(): NoteItem[] {
   ];
 }
 
-function readLocalNotes(): NoteItem[] {
-  try {
-    const raw = window.localStorage.getItem(NOTES_STORAGE_KEY);
-    if (!raw) {
-      const seeded = seedNotes();
-      window.localStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(seeded));
-      return seeded;
+// ============================================================================
+// Profiles (Firestore collection: profiles/{uid})
+// ============================================================================
+
+export async function upsertUserProfile(input: {
+  id: string;
+  name: string;
+  email: string | null;
+  college_verified: boolean;
+  department?: string;
+  semester?: string;
+}): Promise<Profile> {
+  const existingLocal = readStorage<Record<string, Profile>>(PROFILES_STORAGE_KEY, () => ({}));
+  const prev = existingLocal[input.id];
+
+  const profileData: Profile = {
+    id: input.id,
+    name: input.name || prev?.name || 'Campus Student',
+    email: input.email || prev?.email || '',
+    avatar_url: prev?.avatar_url || '',
+    department: input.department || prev?.department || 'Amrita Campus',
+    semester: input.semester || prev?.semester || 'Verified Student',
+    college_verified: input.college_verified,
+    role: prev?.role || 'student',
+    points: prev?.points ?? 0,
+    sustainability_score: prev?.sustainability_score ?? 0,
+    trust_score: prev?.trust_score ?? 5.0,
+  };
+
+  existingLocal[input.id] = profileData;
+  writeStorage(PROFILES_STORAGE_KEY, existingLocal);
+
+  if (!firestoreUnavailable) {
+    try {
+      await setDoc(
+        doc(db, 'profiles', input.id),
+        {
+          ...profileData,
+          updated_at: new Date().toISOString(),
+          ...(prev ? {} : { created_at: new Date().toISOString() }),
+        },
+        { merge: true }
+      );
+    } catch (err) {
+      handleFirestoreError(err, 'upsertUserProfile');
     }
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : seedNotes();
-  } catch {
-    return seedNotes();
   }
+
+  return profileData;
 }
 
-function writeLocalNotes(items: NoteItem[]): void {
-  try {
-    window.localStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(items));
-  } catch {
-    // Ignore storage quota errors
+export async function getProfileById(userId: string): Promise<Profile | null> {
+  if (!firestoreUnavailable) {
+    try {
+      const snap = await getDoc(doc(db, 'profiles', userId));
+      if (snap.exists()) {
+        return { id: snap.id, ...(snap.data() as Omit<Profile, 'id'>) };
+      }
+    } catch (err) {
+      handleFirestoreError(err, 'getProfileById');
+    }
   }
+
+  const localProfiles = readStorage<Record<string, Profile>>(PROFILES_STORAGE_KEY, () => ({}));
+  return localProfiles[userId] || null;
 }
+
+// ============================================================================
+// Listings (Firestore collection: listings/{listingId})
+// ============================================================================
 
 export async function getActiveListings(filters?: {
   category?: string;
@@ -147,47 +234,39 @@ export async function getActiveListings(filters?: {
   type?: string;
   userId?: string;
 }): Promise<Listing[]> {
-  if (!supabaseOffline) {
+  let items: Listing[] | null = null;
+
+  if (!firestoreUnavailable) {
     try {
-      let query = supabase
-        .from('listings')
-        .select('*, profiles(name, college_verified)')
-        .eq('status', 'active')
-        .order('created_at', { ascending: false });
+      const q = query(collection(db, 'listings'), orderBy('created_at', 'desc'));
+      const snap = await getDocs(q);
+      const remoteItems = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<Listing, 'id'>),
+      }));
 
-      if (filters?.category && filters.category !== 'All') {
-        query = query.eq('category_id', filters.category);
-      }
-      if (filters?.type && ['sell', 'lend', 'free'].includes(filters.type)) {
-        query = query.eq('type', filters.type);
-      }
-      if (filters?.search) {
-        query = query.ilike('title', `%${filters.search}%`);
-      }
-      if (filters?.userId) {
-        query = query.eq('user_id', filters.userId);
-      }
-
-      const { data, error } = await query;
-      if (error) throw error;
-      return (data as Listing[]) || [];
+      // If Firestore is connected cleanly, return remote items (or seed if empty? Return remote!)
+      items = remoteItems;
     } catch (err) {
-      if (isNetworkFailure(err)) supabaseOffline = true;
-      console.warn('Using local marketplace store for listings:', err);
+      handleFirestoreError(err, 'getActiveListings');
     }
   }
 
-  let items = readLocalListings().filter((item) => item.status === 'active');
+  if (items === null) {
+    items = readStorage<Listing[]>(LISTINGS_STORAGE_KEY, seedListings);
+  }
+
+  let filtered = items.filter((item) => item.status === 'active');
 
   if (filters?.category && filters.category !== 'All') {
-    items = items.filter((item) => item.category_id === filters.category);
+    filtered = filtered.filter((item) => item.category_id === filters.category);
   }
   if (filters?.type && ['sell', 'lend', 'free'].includes(filters.type)) {
-    items = items.filter((item) => item.type === filters.type);
+    filtered = filtered.filter((item) => item.type === filters.type);
   }
   if (filters?.search) {
     const q = filters.search.toLowerCase();
-    items = items.filter(
+    filtered = filtered.filter(
       (item) =>
         item.title.toLowerCase().includes(q) ||
         item.description.toLowerCase().includes(q) ||
@@ -195,31 +274,27 @@ export async function getActiveListings(filters?: {
     );
   }
   if (filters?.userId) {
-    items = items.filter((item) => item.user_id === filters.userId);
+    filtered = filtered.filter((item) => item.user_id === filters.userId);
   }
 
-  return items.sort(
+  return filtered.sort(
     (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
   );
 }
 
 export async function getListingById(id: string): Promise<Listing | null> {
-  if (!supabaseOffline) {
+  if (!firestoreUnavailable) {
     try {
-      const { data, error } = await supabase
-        .from('listings')
-        .select('*, profiles(name, college_verified, department, semester)')
-        .eq('id', id)
-        .single();
-
-      if (error) throw error;
-      return data as Listing;
+      const snap = await getDoc(doc(db, 'listings', id));
+      if (snap.exists()) {
+        return { id: snap.id, ...(snap.data() as Omit<Listing, 'id'>) };
+      }
     } catch (err) {
-      if (isNetworkFailure(err)) supabaseOffline = true;
+      handleFirestoreError(err, 'getListingById');
     }
   }
 
-  const local = readLocalListings();
+  const local = readStorage<Listing[]>(LISTINGS_STORAGE_KEY, seedListings);
   return local.find((item) => item.id === id) || null;
 }
 
@@ -239,40 +314,7 @@ export async function createListingItem(input: {
     input.image_url?.trim() ||
     'https://images.unsplash.com/photo-1544816155-12df9643f363?w=500&q=80';
 
-  if (!supabaseOffline) {
-    try {
-      const { data, error } = await supabase
-        .from('listings')
-        .insert([
-          {
-            user_id: input.user_id,
-            title: input.title,
-            description: input.description,
-            type: input.type,
-            category_id: input.category_id,
-            price: input.type === 'free' ? 0 : Number(input.price) || 0,
-            condition: input.condition,
-            course_code: input.course_code || '',
-            image_url: cleanImage,
-            status: 'active',
-          },
-        ])
-        .select('*, profiles(name, college_verified)')
-        .single();
-
-      if (error) throw error;
-      if (data) return data as Listing;
-    } catch (err) {
-      if (isNetworkFailure(err)) supabaseOffline = true;
-      console.warn('Saving listing to local marketplace store:', err);
-    }
-  }
-
-  const newListing: Listing = {
-    id:
-      typeof crypto !== 'undefined' && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `listing-${Date.now()}`,
+  const basePayload: Omit<Listing, 'id'> = {
     user_id: input.user_id,
     title: input.title.trim(),
     description: input.description.trim(),
@@ -282,7 +324,7 @@ export async function createListingItem(input: {
     condition: input.condition,
     department: 'Amrita Campus',
     semester: 'Current',
-    course_code: input.course_code?.trim() || undefined,
+    course_code: input.course_code?.trim() || '',
     image_url: cleanImage,
     status: 'active',
     created_at: new Date().toISOString(),
@@ -292,19 +334,30 @@ export async function createListingItem(input: {
     },
   };
 
-  const existing = readLocalListings();
-  writeLocalListings([newListing, ...existing]);
+  if (!firestoreUnavailable) {
+    try {
+      const docRef = await addDoc(collection(db, 'listings'), basePayload);
+      return { id: docRef.id, ...basePayload };
+    } catch (err) {
+      handleFirestoreError(err, 'createListingItem');
+    }
+  }
+
+  const newListing: Listing = {
+    id: generateId('listing'),
+    ...basePayload,
+  };
+  const existing = readStorage<Listing[]>(LISTINGS_STORAGE_KEY, seedListings);
+  writeStorage(LISTINGS_STORAGE_KEY, [newListing, ...existing]);
   return newListing;
 }
 
+// ============================================================================
+// Saved Wishlist (stored on profiles/{uid}.saved_listing_ids + local cache)
+// ============================================================================
+
 function getLocalSavedIds(userId: string): string[] {
-  try {
-    const raw = window.localStorage.getItem(`${SAVED_PREFIX}${userId}`);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  return readStorage<string[]>(`${SAVED_PREFIX}${userId}`, () => []);
 }
 
 export function isListingSavedLocally(userId: string, listingId: string): boolean {
@@ -315,28 +368,19 @@ export async function toggleSavedListing(userId: string, listingId: string): Pro
   const current = getLocalSavedIds(userId);
   const exists = current.includes(listingId);
   const next = exists ? current.filter((id) => id !== listingId) : [listingId, ...current];
+  writeStorage(`${SAVED_PREFIX}${userId}`, next);
 
-  try {
-    window.localStorage.setItem(`${SAVED_PREFIX}${userId}`, JSON.stringify(next));
-  } catch {
-    // Ignore storage errors
-  }
-
-  if (!supabaseOffline) {
+  if (!firestoreUnavailable && userId !== 'guest') {
     try {
-      if (exists) {
-        await supabase
-          .from('saved_listings')
-          .delete()
-          .eq('user_id', userId)
-          .eq('listing_id', listingId);
-      } else {
-        await supabase
-          .from('saved_listings')
-          .insert([{ user_id: userId, listing_id: listingId }]);
-      }
+      await setDoc(
+        doc(db, 'profiles', userId),
+        {
+          saved_listing_ids: exists ? arrayRemove(listingId) : arrayUnion(listingId),
+        },
+        { merge: true }
+      );
     } catch (err) {
-      if (isNetworkFailure(err)) supabaseOffline = true;
+      handleFirestoreError(err, 'toggleSavedListing');
     }
   }
 
@@ -344,64 +388,52 @@ export async function toggleSavedListing(userId: string, listingId: string): Pro
 }
 
 export async function getSavedListings(userId: string): Promise<Listing[]> {
-  if (!supabaseOffline) {
-    try {
-      const { data, error } = await supabase
-        .from('saved_listings')
-        .select('listing_id, listings (*, profiles(name, college_verified))')
-        .eq('user_id', userId);
+  let savedIds = getLocalSavedIds(userId);
 
-      if (error) throw error;
-      return ((data?.map((item) => item.listings) as unknown) as Listing[]) || [];
+  if (!firestoreUnavailable && userId !== 'guest') {
+    try {
+      const snap = await getDoc(doc(db, 'profiles', userId));
+      if (snap.exists()) {
+        const remoteIds = snap.data()?.saved_listing_ids;
+        if (Array.isArray(remoteIds)) {
+          savedIds = remoteIds;
+          writeStorage(`${SAVED_PREFIX}${userId}`, savedIds);
+        }
+      }
     } catch (err) {
-      if (isNetworkFailure(err)) supabaseOffline = true;
+      handleFirestoreError(err, 'getSavedListings');
     }
   }
 
-  const savedIds = getLocalSavedIds(userId);
-  const all = readLocalListings();
-  return all.filter((item) => savedIds.includes(item.id));
+  if (savedIds.length === 0) return [];
+  const allListings = await getActiveListings();
+  return allListings.filter((item) => savedIds.includes(item.id));
 }
 
-export async function getProfileById(userId: string): Promise<Profile | null> {
-  if (!supabaseOffline) {
-    try {
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', userId)
-        .single();
-
-      if (error) throw error;
-      return data as Profile;
-    } catch (err) {
-      if (isNetworkFailure(err)) supabaseOffline = true;
-    }
-  }
-  return null;
-}
+// ============================================================================
+// Academic Notes (Firestore collection: notes/{noteId})
+// ============================================================================
 
 export async function getNotesList(search?: string): Promise<NoteItem[]> {
-  if (!supabaseOffline) {
+  let items: NoteItem[] | null = null;
+
+  if (!firestoreUnavailable) {
     try {
-      let queryBuilder = supabase
-        .from('notes')
-        .select('*, profiles(name)')
-        .order('upvotes', { ascending: false });
-
-      if (search) {
-        queryBuilder = queryBuilder.ilike('title', `%${search}%`);
-      }
-
-      const { data, error } = await queryBuilder;
-      if (error) throw error;
-      return (data as NoteItem[]) || [];
+      const q = query(collection(db, 'notes'), orderBy('upvotes', 'desc'));
+      const snap = await getDocs(q);
+      items = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<NoteItem, 'id'>),
+      }));
     } catch (err) {
-      if (isNetworkFailure(err)) supabaseOffline = true;
+      handleFirestoreError(err, 'getNotesList');
     }
   }
 
-  let items = readLocalNotes();
+  if (items === null) {
+    items = readStorage<NoteItem[]>(NOTES_STORAGE_KEY, seedNotes);
+  }
+
   if (search) {
     const q = search.toLowerCase();
     items = items.filter(
@@ -411,6 +443,7 @@ export async function getNotesList(search?: string): Promise<NoteItem[]> {
         n.description.toLowerCase().includes(q)
     );
   }
+
   return items.sort((a, b) => b.upvotes - a.upvotes);
 }
 
@@ -425,37 +458,7 @@ export async function createNoteItem(input: {
   file_url: string;
   file_type: string;
 }): Promise<NoteItem> {
-  if (!supabaseOffline) {
-    try {
-      const { data, error } = await supabase
-        .from('notes')
-        .insert([
-          {
-            user_id: input.user_id,
-            title: input.title,
-            description: input.description,
-            course_code: input.course_code,
-            department: input.department,
-            semester: input.semester,
-            file_url: input.file_url,
-            file_type: input.file_type,
-          },
-        ])
-        .select('*, profiles(name)')
-        .single();
-
-      if (error) throw error;
-      if (data) return data as NoteItem;
-    } catch (err) {
-      if (isNetworkFailure(err)) supabaseOffline = true;
-    }
-  }
-
-  const newNote: NoteItem = {
-    id:
-      typeof crypto !== 'undefined' && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `note-${Date.now()}`,
+  const payload: Omit<NoteItem, 'id'> = {
     user_id: input.user_id,
     title: input.title,
     description: input.description,
@@ -469,45 +472,70 @@ export async function createNoteItem(input: {
     created_at: new Date().toISOString(),
     profiles: { name: input.authorName || 'Campus Student' },
   };
-  const existing = readLocalNotes();
-  writeLocalNotes([newNote, ...existing]);
+
+  if (!firestoreUnavailable) {
+    try {
+      const docRef = await addDoc(collection(db, 'notes'), payload);
+      return { id: docRef.id, ...payload };
+    } catch (err) {
+      handleFirestoreError(err, 'createNoteItem');
+    }
+  }
+
+  const newNote: NoteItem = { id: generateId('note'), ...payload };
+  const existing = readStorage<NoteItem[]>(NOTES_STORAGE_KEY, seedNotes);
+  writeStorage(NOTES_STORAGE_KEY, [newNote, ...existing]);
   return newNote;
 }
 
 export async function upvoteNoteItem(noteId: string, currentUpvotes: number): Promise<void> {
-  if (!supabaseOffline) {
+  if (!firestoreUnavailable) {
     try {
-      const { error } = await supabase
-        .from('notes')
-        .update({ upvotes: currentUpvotes + 1 })
-        .eq('id', noteId);
-      if (!error) return;
+      await updateDoc(doc(db, 'notes', noteId), { upvotes: increment(1) });
+      return;
     } catch (err) {
-      if (isNetworkFailure(err)) supabaseOffline = true;
+      handleFirestoreError(err, 'upvoteNoteItem');
     }
   }
 
-  const notes = readLocalNotes().map((n) =>
+  const notes = readStorage<NoteItem[]>(NOTES_STORAGE_KEY, seedNotes).map((n) =>
     n.id === noteId ? { ...n, upvotes: currentUpvotes + 1 } : n
   );
-  writeLocalNotes(notes);
+  writeStorage(NOTES_STORAGE_KEY, notes);
 }
 
 export async function incrementNoteDownloads(noteId: string, currentDownloads: number): Promise<void> {
-  if (!supabaseOffline) {
+  if (!firestoreUnavailable) {
     try {
-      const { error } = await supabase
-        .from('notes')
-        .update({ downloads: currentDownloads + 1 })
-        .eq('id', noteId);
-      if (!error) return;
+      await updateDoc(doc(db, 'notes', noteId), { downloads: increment(1) });
+      return;
     } catch (err) {
-      if (isNetworkFailure(err)) supabaseOffline = true;
+      handleFirestoreError(err, 'incrementNoteDownloads');
     }
   }
 
-  const notes = readLocalNotes().map((n) =>
+  const notes = readStorage<NoteItem[]>(NOTES_STORAGE_KEY, seedNotes).map((n) =>
     n.id === noteId ? { ...n, downloads: currentDownloads + 1 } : n
   );
-  writeLocalNotes(notes);
+  writeStorage(NOTES_STORAGE_KEY, notes);
+}
+
+// ============================================================================
+// Chats (Firestore collection: chats/{chatId})
+// ============================================================================
+
+export async function getUserChats(userId: string): Promise<ChatItem[]> {
+  if (!firestoreUnavailable) {
+    try {
+      const q = query(collection(db, 'chats'), where('participants', 'array-contains', userId));
+      const snap = await getDocs(q);
+      return snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<ChatItem, 'id'>),
+      }));
+    } catch (err) {
+      handleFirestoreError(err, 'getUserChats');
+    }
+  }
+  return [];
 }
