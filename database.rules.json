@@ -20,6 +20,14 @@
         ".write": "auth != null && auth.token.email != null && auth.token.email.endsWith('@ch.students.amrita.edu') && (!data.exists() ? newData.child('user_id').val() === auth.uid : (data.child('user_id').val() === auth.uid || (newData.exists() && newData.child('user_id').val() === data.child('user_id').val())))"
       }
     },
+    "blocked_users": {
+      "$uid": {
+        "$peerId": {
+          ".read": "auth != null && (auth.uid === $uid || auth.uid === $peerId) && auth.token.email != null && auth.token.email.endsWith('@ch.students.amrita.edu')",
+          ".write": "auth != null && auth.uid === $uid && auth.token.email != null && auth.token.email.endsWith('@ch.students.amrita.edu')"
+        }
+      }
+    },
     "chat_meta": {
       "$chatId": {
         ".read": "auth != null && auth.token.email != null && auth.token.email.endsWith('@ch.students.amrita.edu') && data.child('participants').child(auth.uid).val() === true",
@@ -41,6 +49,7 @@
         ".indexOn": ["created_at"],
         "$messageId": {
           ".write": "auth != null && auth.token.email != null && auth.token.email.endsWith('@ch.students.amrita.edu') && root.child('chat_meta').child($chatId).child('participants').child(auth.uid).val() === true && !data.exists() && newData.child('sender_id').val() === auth.uid"
+          ".write": "auth != null && auth.token.email != null && auth.token.email.endsWith('@ch.students.amrita.edu') && root.child('chat_meta').child($chatId).child('participants').child(auth.uid).val() === true && !root.child('chat_meta').child($chatId).child('blocked_by').hasChildren() && !data.exists() && newData.child('sender_id').val() === auth.uid"
         }
       }
     }

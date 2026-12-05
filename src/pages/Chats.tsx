@@ -2,15 +2,21 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import {
+  blockChatUser,
+  getBlockedStatus,
+  markChatDelivered,
+  markChatRead,
   resolvePeerPublicKey,
   sendEncryptedChatMessage,
   subscribeToChatMessages,
+  subscribeToChatMeta,
   subscribeToUserChats,
+  unblockChatUser,
   type ChatItem as Chat,
+  type ChatMeta,
   type EncryptedChatMessage,
 } from '@/lib/marketplaceStore';
 import {
-  computeConversationFingerprint,
   decryptMessage,
   deriveChatAesKey,
   ensureUserE2EEKeys,
@@ -18,12 +24,16 @@ import {
 import {
   AlertCircle,
   ArrowLeft,
+  Ban,
+  Check,
+  CheckCheck,
   History,
   Loader2,
   Lock,
   MessageSquare,
   Send,
   ShieldCheck,
+  ShieldOff,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -31,8 +41,19 @@ interface DecryptedMessage {
   id: string;
   sender_id: string;
   text: string;
-  sha256Verified: boolean;
   created_at: string;
+}
+
+function formatDayLabel(isoString: string): string {
+  const date = new Date(isoString);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const target = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.round((today - target) / 86400_000);
+
+  if (diffDays === 0) return 'Today';
+  if (diffDays === 1) return 'Yesterday';
+  return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 export default function Chats() {
@@ -47,16 +68,20 @@ export default function Chats() {
   const [dbError, setDbError] = useState<string | null>(null);
 
   const [selectedChat, setSelectedChat] = useState<Chat | null>(null);
+  const [chatMeta, setChatMeta] = useState<ChatMeta>({});
   const [messages, setMessages] = useState<DecryptedMessage[]>([]);
   const [messageLimit, setMessageLimit] = useState(40);
-  const [safetyFingerprint, setSafetyFingerprint] = useState<string>('SHA256-VERIFYING');
   const [e2eeReady, setE2eeReady] = useState(false);
+
+  const [blockedByMe, setBlockedByMe] = useState(false);
+  const [blockedByPeer, setBlockedByPeer] = useState(false);
+  const [blockingAction, setBlockingAction] = useState(false);
 
   const [messageText, setMessageText] = useState('');
   const [sending, setSending] = useState(false);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
-  // Real-time chat list subscription (uses Firestore persistent cache + delta sync)
+  // Real-time chat inbox subscription + automatic delivery receipt
   useEffect(() => {
     const uid = session?.user.id;
     if (!uid) {
@@ -73,6 +98,11 @@ export default function Chats() {
       (list) => {
         setChats(list);
         setLoading(false);
+        for (const c of list) {
+          if (c.last_message_sender && c.last_message_sender !== uid) {
+            void markChatDelivered(c, uid);
+          }
+        }
         if (initialChatId) {
           const matched = list.find((c) => c.id === initialChatId);
           if (matched) setSelectedChat(matched);
@@ -86,6 +116,15 @@ export default function Chats() {
 
     return () => unsubscribe();
   }, [session?.user.id, initialChatId]);
+
+  // Keep selectedChat read status synced when fresh chat updates arrive
+  useEffect(() => {
+    if (!selectedChat || !session?.user.id) return;
+    const fresh = chats.find((c) => c.id === selectedChat.id);
+    if (fresh) {
+      void markChatRead(fresh, session.user.id);
+    }
+  }, [chats, selectedChat?.id, session?.user.id]);
 
   // Decrypt last_message preview for chat list items
   useEffect(() => {
@@ -102,7 +141,7 @@ export default function Chats() {
         try {
           const peerKey = await resolvePeerPublicKey(chat, uid);
           if (!peerKey) {
-            updates[chat.id] = 'Encrypted message';
+            updates[chat.id] = 'End-to-end encrypted message';
             continue;
           }
           const aesKey = await deriveChatAesKey(uid, peerKey.publicJwk, chat.id);
@@ -115,7 +154,7 @@ export default function Chats() {
           });
           updates[chat.id] = dec.text;
         } catch {
-          updates[chat.id] = 'Encrypted message';
+          updates[chat.id] = 'End-to-end encrypted message';
         }
       }
       if (!cancelled) {
@@ -128,6 +167,48 @@ export default function Chats() {
     };
   }, [chats, session?.user.id]);
 
+  // Check block status when opening a conversation
+  useEffect(() => {
+    const uid = session?.user.id;
+    const peerId = selectedChat?.other_user?.id;
+    if (!uid || !peerId) return;
+
+    let cancelled = false;
+    void getBlockedStatus(uid, peerId).then((status) => {
+      if (!cancelled) {
+        setBlockedByMe(status.blockedByMe);
+        setBlockedByPeer(status.blockedByPeer);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedChat?.id, selectedChat?.other_user?.id, session?.user.id]);
+
+  // Subscribe to chat_meta for real-time delivery/read receipts & block state
+  useEffect(() => {
+    const uid = session?.user.id;
+    const peerId = selectedChat?.other_user?.id;
+    if (!selectedChat || !uid) return;
+
+    const unsubscribe = subscribeToChatMeta(
+      selectedChat.id,
+      (meta) => {
+        setChatMeta(meta);
+        if (meta.blocked_by) {
+          setBlockedByMe(Boolean(meta.blocked_by[uid]));
+          if (peerId) setBlockedByPeer(Boolean(meta.blocked_by[peerId]));
+        }
+      },
+      () => {
+        // Ignore transient meta errors
+      }
+    );
+
+    return () => unsubscribe();
+  }, [selectedChat?.id, selectedChat?.other_user?.id, session?.user.id]);
+
   // Subscribe & decrypt messages for the active conversation
   useEffect(() => {
     const uid = session?.user.id;
@@ -137,32 +218,20 @@ export default function Chats() {
     let activeAesKey: CryptoKey | null = null;
 
     setE2eeReady(false);
-    setSafetyFingerprint('SHA256-VERIFYING');
+    void markChatRead(selectedChat, uid);
 
     const initKeys = async () => {
       try {
-        const [myIdentity, peerKey] = await Promise.all([
-          ensureUserE2EEKeys(uid),
-          resolvePeerPublicKey(selectedChat, uid),
-        ]);
+        await ensureUserE2EEKeys(uid);
+        const peerKey = await resolvePeerPublicKey(selectedChat, uid);
 
         if (!peerKey) {
-          if (!cancelled) {
-            setSafetyFingerprint('AWAITING PEER KEY');
-            setE2eeReady(false);
-          }
+          if (!cancelled) setE2eeReady(false);
           return null;
         }
 
-        const [aesKey, fp] = await Promise.all([
-          deriveChatAesKey(uid, peerKey.publicJwk, selectedChat.id),
-          computeConversationFingerprint(myIdentity.fingerprint, peerKey.fingerprint),
-        ]);
-
-        if (!cancelled) {
-          setSafetyFingerprint(fp);
-          setE2eeReady(true);
-        }
+        const aesKey = await deriveChatAesKey(uid, peerKey.publicJwk, selectedChat.id);
+        if (!cancelled) setE2eeReady(true);
         return aesKey;
       } catch {
         return null;
@@ -185,8 +254,7 @@ export default function Chats() {
               encryptedList.map((m) => ({
                 id: m.id,
                 sender_id: m.sender_id,
-                text: '[Awaiting peer E2EE public key]',
-                sha256Verified: false,
+                text: '[Waiting for recipient encryption key]',
                 created_at: m.created_at,
               }))
             );
@@ -201,7 +269,6 @@ export default function Chats() {
               id: m.id,
               sender_id: m.sender_id,
               text: res.text,
-              sha256Verified: res.sha256Verified,
               created_at: m.created_at,
             };
           })
@@ -209,6 +276,9 @@ export default function Chats() {
 
         if (!cancelled) {
           setMessages(decrypted);
+          if (encryptedList.some((m) => m.sender_id !== uid)) {
+            void markChatRead(selectedChat, uid);
+          }
         }
       },
       (err) => {
@@ -236,9 +306,39 @@ export default function Chats() {
       await sendEncryptedChatMessage(selectedChat, session.user.id, text);
       setMessageText('');
     } catch (err: any) {
-      toast.error(err?.message || 'Failed to send encrypted message');
+      toast.error(err?.message || 'Failed to send message');
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleToggleBlock = async () => {
+    const uid = session?.user.id;
+    const peerId = selectedChat?.other_user?.id;
+    const peerName = selectedChat?.other_user?.name || 'this user';
+    if (!uid || !peerId || !selectedChat || blockingAction) return;
+
+    if (!blockedByMe) {
+      if (!window.confirm(`Block ${peerName}? Blocked contacts will no longer be able to send you messages.`)) {
+        return;
+      }
+    }
+
+    setBlockingAction(true);
+    try {
+      if (blockedByMe) {
+        await unblockChatUser(uid, peerId, selectedChat.id);
+        setBlockedByMe(false);
+        toast.success(`Unblocked ${peerName}`);
+      } else {
+        await blockChatUser(uid, peerId, selectedChat.id);
+        setBlockedByMe(true);
+        toast.success(`Blocked ${peerName}`);
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to update block status');
+    } finally {
+      setBlockingAction(false);
     }
   };
 
@@ -251,9 +351,36 @@ export default function Chats() {
   }
 
   if (selectedChat) {
+    const peerId = selectedChat.other_user?.id || '';
+    const peerReceipts = chatMeta.receipts?.[peerId];
+    const peerDeliveredAt = peerReceipts?.delivered_at || '';
+    const peerReadAt = peerReceipts?.read_at || '';
+
+    const renderTick = (createdAt: string) => {
+      if (peerReadAt && createdAt <= peerReadAt) {
+        return (
+          <span title="Read" className="inline-flex">
+            <CheckCheck className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+          </span>
+        );
+      }
+      if (peerDeliveredAt && createdAt <= peerDeliveredAt) {
+        return (
+          <span title="Delivered" className="inline-flex">
+            <CheckCheck className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+          </span>
+        );
+      }
+      return (
+        <span title="Sent" className="inline-flex">
+          <Check className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+        </span>
+      );
+    };
+
     return (
       <div className="max-w-3xl mx-auto luxury-surface rounded-3xl p-5 flex flex-col h-[calc(100vh-12rem)] min-h-[500px]">
-        {/* Chat Header with E2EE + SHA-256 Safety Fingerprint */}
+        {/* Chat Header */}
         <div className="flex items-center justify-between gap-3 pb-4 border-b border-white/[0.08]">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -261,6 +388,7 @@ export default function Chats() {
                 setSelectedChat(null);
                 setMessages([]);
                 setMessageLimit(40);
+                setChatMeta({});
               }}
               className="luxury-pill w-8 h-8 rounded-xl flex items-center justify-center text-zinc-400 hover:text-white shrink-0"
               aria-label="Back to chat list"
@@ -283,21 +411,35 @@ export default function Chats() {
             </div>
           </div>
 
-          <div
-            className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-mono text-emerald-300 shrink-0"
-            title="End-to-End Encrypted using ECDH P-256, SHA-256 key derivation & integrity hash, and AES-256-GCM"
-          >
-            <Lock className="w-3 h-3" />
-            <span>SHA256: {safetyFingerprint}</span>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[10px] font-mono text-emerald-300">
+              <Lock className="w-3 h-3" />
+              <span>E2E Encrypted</span>
+            </span>
+
+            <button
+              type="button"
+              onClick={handleToggleBlock}
+              disabled={blockingAction}
+              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 ${
+                blockedByMe
+                  ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25'
+                  : 'luxury-pill text-zinc-400 hover:text-red-400'
+              }`}
+              title={blockedByMe ? 'Unblock user' : 'Block user'}
+            >
+              {blockedByMe ? <ShieldOff className="w-3.5 h-3.5" /> : <Ban className="w-3.5 h-3.5" />}
+              <span>{blockedByMe ? 'Unblock' : 'Block'}</span>
+            </button>
           </div>
         </div>
 
         {/* Message Thread */}
         <div className="flex-1 overflow-y-auto py-4 space-y-3 px-1">
           <div className="flex flex-col items-center gap-2 my-2">
-            <span className="font-mono text-[10px] text-emerald-300/90 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1 rounded-full inline-flex items-center gap-1.5">
-              <Lock className="w-3 h-3" />
-              <span>End-to-End Encrypted · ECDH + SHA-256 + AES-256-GCM</span>
+            <span className="text-[11px] text-emerald-300/90 bg-emerald-500/10 border border-emerald-500/20 px-3.5 py-1.5 rounded-xl inline-flex items-center gap-1.5 text-center max-w-md">
+              <Lock className="w-3 h-3 shrink-0" />
+              <span>Messages are E2E encrypted. No one outside of this chat can read them.</span>
             </span>
 
             {messages.length >= messageLimit && (
@@ -314,42 +456,53 @@ export default function Chats() {
 
           {!e2eeReady && (
             <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-200 text-center">
-              Waiting for the other student to sign in once to publish their E2EE public key.
+              Waiting for the other student to sign in once to activate E2E encrypted chat.
             </div>
           )}
 
           {messages.length === 0 ? (
             <p className="text-center text-xs text-zinc-500 py-10">
-              No messages yet. Send an end-to-end encrypted message below to coordinate your campus meetup.
+              No messages yet. Say hi below to coordinate your campus meetup.
             </p>
           ) : (
-            messages.map((msg) => {
+            messages.map((msg, idx) => {
               const isMe = msg.sender_id === session?.user.id;
+              const prevMsg = idx > 0 ? messages[idx - 1] : null;
+              const dayLabel = formatDayLabel(msg.created_at);
+              const showDayDivider = !prevMsg || formatDayLabel(prevMsg.created_at) !== dayLabel;
+
               return (
-                <div
-                  key={msg.id}
-                  className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}
-                >
-                  <div
-                    className={`max-w-[78%] px-4 py-2.5 rounded-2xl text-xs leading-relaxed tracking-tight ${isMe
-                      ? 'bg-gradient-to-b from-white to-zinc-100 text-black font-medium rounded-tr-sm shadow-sm'
-                      : 'luxury-surface text-zinc-200 rounded-tl-sm border border-white/[0.08]'
-                      }`}
-                  >
-                    <p>{msg.text}</p>
-                    <div
-                      className={`flex items-center gap-1.5 font-mono text-[9px] mt-1 tabular-nums ${isMe ? 'text-zinc-600 justify-end' : 'text-zinc-500'
-                        }`}
-                    >
-                      {msg.sha256Verified && (
-                        <span title="SHA-256 integrity verified">✓ SHA256</span>
-                      )}
-                      <span>
-                        {new Date(msg.created_at).toLocaleTimeString([], {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
+                <div key={msg.id} className="space-y-3">
+                  {showDayDivider && (
+                    <div className="flex justify-center my-2">
+                      <span className="font-mono text-[10px] text-zinc-400 luxury-inset-sm px-2.5 py-0.5 rounded-full">
+                        {dayLabel}
                       </span>
+                    </div>
+                  )}
+
+                  <div className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
+                    <div
+                      className={`max-w-[78%] px-4 py-2.5 rounded-2xl text-xs leading-relaxed tracking-tight ${
+                        isMe
+                          ? 'bg-gradient-to-b from-white to-zinc-100 text-black font-medium rounded-tr-sm shadow-sm'
+                          : 'luxury-surface text-zinc-200 rounded-tl-sm border border-white/[0.08]'
+                      }`}
+                    >
+                      <p className="whitespace-pre-wrap break-words">{msg.text}</p>
+                      <div
+                        className={`flex items-center gap-1 font-mono text-[9px] mt-1 tabular-nums ${
+                          isMe ? 'text-zinc-600 justify-end' : 'text-zinc-500'
+                        }`}
+                      >
+                        <span>
+                          {new Date(msg.created_at).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                        {isMe && renderTick(msg.created_at)}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -359,32 +512,54 @@ export default function Chats() {
           <div ref={bottomRef} />
         </div>
 
-        {/* Message Input */}
-        <form
-          onSubmit={handleSendMessage}
-          className="pt-3 border-t border-white/[0.08] flex items-center gap-2"
-        >
-          <input
-            type="text"
-            value={messageText}
-            onChange={(e) => setMessageText(e.target.value)}
-            placeholder={
-              e2eeReady
-                ? 'Type an E2E encrypted message...'
-                : 'Awaiting peer E2EE public key...'
-            }
-            disabled={!e2eeReady}
-            className="flex-1 luxury-inset-sm rounded-xl px-4 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/[0.3] tracking-tight disabled:opacity-50"
-          />
-          <button
-            type="submit"
-            disabled={sending || !messageText.trim() || !e2eeReady}
-            className="luxury-btn-white px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+        {/* Message Input or Blocked Notice */}
+        {blockedByMe ? (
+          <div className="pt-3 border-t border-white/[0.08] flex items-center justify-between gap-3 px-2 py-2">
+            <p className="text-xs text-zinc-400">
+              You blocked this contact. Unblock to send messages.
+            </p>
+            <button
+              type="button"
+              onClick={handleToggleBlock}
+              disabled={blockingAction}
+              className="px-3.5 py-1.5 rounded-xl bg-white text-black text-xs font-semibold hover:bg-zinc-200 transition-colors shrink-0"
+            >
+              Unblock
+            </button>
+          </div>
+        ) : blockedByPeer ? (
+          <div className="pt-3 border-t border-white/[0.08] text-center py-2">
+            <p className="text-xs text-zinc-500">
+              You cannot send messages to this contact right now.
+            </p>
+          </div>
+        ) : (
+          <form
+            onSubmit={handleSendMessage}
+            className="pt-3 border-t border-white/[0.08] flex items-center gap-2"
           >
-            <span>Send</span>
-            <Send className="w-3.5 h-3.5" />
-          </button>
-        </form>
+            <input
+              type="text"
+              value={messageText}
+              onChange={(e) => setMessageText(e.target.value)}
+              placeholder={
+                e2eeReady
+                  ? 'Type a message...'
+                  : 'Waiting for recipient E2E encryption...'
+              }
+              disabled={!e2eeReady}
+              className="flex-1 luxury-inset-sm rounded-xl px-4 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/[0.3] tracking-tight disabled:opacity-50"
+            />
+            <button
+              type="submit"
+              disabled={sending || !messageText.trim() || !e2eeReady}
+              className="luxury-btn-white px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+            >
+              <span>Send</span>
+              <Send className="w-3.5 h-3.5" />
+            </button>
+          </form>
+        )}
       </div>
     );
   }
@@ -395,12 +570,12 @@ export default function Chats() {
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">Campus Messages</h1>
           <p className="text-xs text-zinc-400 mt-1 tracking-tight">
-            End-to-end encrypted student conversations stored in Firebase Realtime Database.
+            Private peer conversations for campus hand-offs.
           </p>
         </div>
         <span className="luxury-pill px-3 py-1 rounded-full text-[10px] font-mono text-emerald-300 inline-flex items-center gap-1.5 shrink-0">
           <Lock className="w-3 h-3" />
-          <span>E2EE · SHA-256</span>
+          <span>E2E Encrypted</span>
         </span>
       </div>
 
@@ -412,40 +587,58 @@ export default function Chats() {
         </div>
       ) : chats.length > 0 ? (
         <div className="luxury-surface rounded-3xl p-5 space-y-3">
-          {chats.map((chat) => (
-            <button
-              key={chat.id}
-              onClick={() => setSelectedChat(chat)}
-              className="w-full luxury-surface-interactive p-4 rounded-2xl flex items-center gap-4 text-left group"
-            >
-              <div className="relative">
-                <div className="w-12 h-12 rounded-xl bg-gradient-to-b from-white to-zinc-200 text-black flex items-center justify-center text-sm font-bold shadow-sm">
-                  {chat.other_user?.name.charAt(0) || 'U'}
+          {chats.map((chat) => {
+            const unread = chat.unread_count || 0;
+            return (
+              <button
+                key={chat.id}
+                onClick={() => setSelectedChat(chat)}
+                className="w-full luxury-surface-interactive p-4 rounded-2xl flex items-center gap-4 text-left group"
+              >
+                <div className="relative">
+                  <div className="w-12 h-12 rounded-xl bg-gradient-to-b from-white to-zinc-200 text-black flex items-center justify-center text-sm font-bold shadow-sm">
+                    {chat.other_user?.name.charAt(0) || 'U'}
+                  </div>
+                  <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-emerald-500 border-2 border-black rounded-full" />
                 </div>
-                <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-emerald-500 border-2 border-black rounded-full" />
-              </div>
 
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between mb-1">
-                  <h3 className="font-semibold text-sm text-white truncate tracking-tight group-hover:text-zinc-300 transition-colors">
-                    {chat.other_user?.name || 'Campus Student'}
-                  </h3>
-                  <span className="font-mono text-[10px] text-zinc-500 tabular-nums">
-                    {new Date(chat.updated_at).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </span>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between mb-1">
+                    <h3 className="font-semibold text-sm text-white truncate tracking-tight group-hover:text-zinc-300 transition-colors">
+                      {chat.other_user?.name || 'Campus Student'}
+                    </h3>
+                    <span
+                      className={`font-mono text-[10px] tabular-nums ${
+                        unread > 0 ? 'text-emerald-400 font-semibold' : 'text-zinc-500'
+                      }`}
+                    >
+                      {new Date(chat.updated_at).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <p
+                      className={`text-xs truncate tracking-tight flex items-center gap-1.5 ${
+                        unread > 0 ? 'text-white font-medium' : 'text-zinc-400'
+                      }`}
+                    >
+                      <Lock className="w-3 h-3 text-emerald-400 shrink-0" />
+                      <span className="truncate">
+                        {chatPreviews[chat.id] || chat.listing_title || 'Open encrypted conversation'}
+                      </span>
+                    </p>
+                    {unread > 0 && (
+                      <span className="shrink-0 min-w-[20px] h-5 px-1.5 rounded-full bg-emerald-500 text-black font-mono text-[10px] font-bold flex items-center justify-center">
+                        {unread > 99 ? '99+' : unread}
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <p className="text-xs text-zinc-400 truncate tracking-tight flex items-center gap-1.5">
-                  <Lock className="w-3 h-3 text-emerald-400 shrink-0" />
-                  <span className="truncate">
-                    {chatPreviews[chat.id] || chat.listing_title || 'Open encrypted conversation'}
-                  </span>
-                </p>
-              </div>
-            </button>
-          ))}
+              </button>
+            );
+          })}
         </div>
       ) : (
         <div className="luxury-surface rounded-3xl p-12 text-center space-y-4">

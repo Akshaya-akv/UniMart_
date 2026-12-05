@@ -1,6 +1,7 @@
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { 
+  Bell,
   Compass, 
   Search, 
   FileText, 
@@ -11,11 +12,59 @@ import {
   LogOut 
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import {
+  markChatDelivered,
+  subscribeToUserChats,
+  type ChatItem,
+} from '../lib/marketplaceStore';
 
 export const RootLayout = () => {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const { user, signOut } = useAuth();
+  const [unreadChats, setUnreadChats] = useState<ChatItem[]>([]);
+  const [totalUnread, setTotalUnread] = useState(0);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const notifRef = useRef<HTMLDivElement | null>(null);
+
+  // Subscribe to user's chats for live message notifications & delivery receipts
+  useEffect(() => {
+    if (!user?.id) {
+      setUnreadChats([]);
+      setTotalUnread(0);
+      return;
+    }
+
+    const unsubscribe = subscribeToUserChats(
+      user.id,
+      (chats) => {
+        for (const c of chats) {
+          if (c.last_message_sender && c.last_message_sender !== user.id) {
+            void markChatDelivered(c, user.id);
+          }
+        }
+        const unread = chats.filter((c) => (c.unread_count || 0) > 0);
+        setUnreadChats(unread);
+        setTotalUnread(unread.reduce((sum, c) => sum + (c.unread_count || 0), 0));
+      },
+      () => {
+        // Ignore transient notification listener errors if rules aren't published yet
+      }
+    );
+
+    return () => unsubscribe();
+  }, [user?.id]);
+
+  // Close notification dropdown on outside click
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   // Smooth Global Keyboard Shortcut (⌘K or / to open/focus search)
   useEffect(() => {
@@ -109,13 +158,18 @@ export const RootLayout = () => {
                 <Link
                   key={link.path}
                   to={link.path}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all duration-150 ${
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all duration-150 inline-flex items-center gap-1.5 ${
                     isActive
                       ? 'bg-white text-black shadow-sm font-semibold'
                       : 'text-zinc-400 hover:text-white hover:bg-white/[0.05]'
                   }`}
                 >
-                  {link.name}
+                  <span>{link.name}</span>
+                  {link.path === '/chats' && totalUnread > 0 && (
+                    <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold bg-emerald-500 text-black leading-tight">
+                      {totalUnread > 99 ? '99+' : totalUnread}
+                    </span>
+                  )}
                 </Link>
               );
             })}
@@ -143,6 +197,78 @@ export const RootLayout = () => {
 
             {user ? (
               <div className="flex items-center gap-2">
+                {/* Notification Bell Icon for incoming messages & replies */}
+                <div className="relative" ref={notifRef}>
+                  <button
+                    type="button"
+                    onClick={() => setNotifOpen((prev) => !prev)}
+                    className="relative w-9 h-9 rounded-xl luxury-pill flex items-center justify-center text-zinc-300 hover:text-white transition-all"
+                    title="Notifications"
+                    aria-label="Message notifications"
+                  >
+                    <Bell className="w-4 h-4" />
+                    {totalUnread > 0 && (
+                      <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-500 text-black text-[10px] font-mono font-bold flex items-center justify-center shadow-sm">
+                        {totalUnread > 9 ? '9+' : totalUnread}
+                      </span>
+                    )}
+                  </button>
+
+                  {notifOpen && (
+                    <div className="absolute right-0 mt-2 w-72 sm:w-80 rounded-2xl luxury-surface border border-white/[0.12] shadow-2xl p-3 space-y-2 z-50">
+                      <div className="flex items-center justify-between px-1 pb-2 border-b border-white/[0.08]">
+                        <span className="text-xs font-semibold text-white">Notifications</span>
+                        <span className="font-mono text-[10px] text-zinc-400">
+                          {totalUnread > 0 ? `${totalUnread} unread` : 'All caught up'}
+                        </span>
+                      </div>
+
+                      {unreadChats.length === 0 ? (
+                        <p className="text-xs text-zinc-400 py-4 text-center">
+                          No new messages or replies right now.
+                        </p>
+                      ) : (
+                        <div className="space-y-1.5 max-h-64 overflow-y-auto">
+                          {unreadChats.map((chat) => (
+                            <button
+                              key={chat.id}
+                              type="button"
+                              onClick={() => {
+                                setNotifOpen(false);
+                                navigate(`/chats?chatId=${encodeURIComponent(chat.id)}`);
+                              }}
+                              className="w-full text-left p-2.5 rounded-xl hover:bg-white/[0.06] transition-colors flex items-start justify-between gap-2.5"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-white truncate">
+                                  New message from {chat.other_user?.name || 'Campus Peer'}
+                                </p>
+                                <p className="text-[11px] text-zinc-400 truncate mt-0.5">
+                                  {chat.listing_title || 'Tap to view E2E encrypted reply'}
+                                </p>
+                              </div>
+                              <span className="shrink-0 px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-mono text-[10px] font-bold">
+                                {chat.unread_count}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotifOpen(false);
+                          navigate('/chats');
+                        }}
+                        className="w-full py-2 rounded-xl luxury-inset-sm text-[11px] font-medium text-zinc-300 hover:text-white transition-colors"
+                      >
+                        Open Campus Messages
+                      </button>
+                    </div>
+                  )}
+                </div>
+
                 <Link
                   to="/profile"
                   className="w-9 h-9 rounded-xl luxury-pill flex items-center justify-center text-zinc-300 hover:text-white transition-all"

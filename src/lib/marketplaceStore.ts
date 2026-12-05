@@ -47,6 +47,16 @@ export interface EncryptedChatMessage {
   created_at: string;
 }
 
+export interface ChatReceipt {
+  delivered_at?: string;
+  read_at?: string;
+}
+
+export interface ChatMeta {
+  receipts?: Record<string, ChatReceipt>;
+  blocked_by?: Record<string, boolean>;
+}
+
 export interface ChatItem {
   id: string;
   listing_id: string;
@@ -62,6 +72,7 @@ export interface ChatItem {
   last_message_iv?: string;
   last_message_sha256?: string;
   last_message_sender?: string;
+  unread_count?: number;
   updated_at: string;
 }
 
@@ -70,6 +81,8 @@ const LISTINGS_CACHE_TTL_MS = 30 * 1000;
 const PROFILE_SYNC_HASH_PREFIX = 'unimart_rtdb_profile_sync_v1_';
 
 const profileCache = new Map<string, { data: Profile | null; fetchedAt: number }>();
+const deliveredMarkerCache = new Map<string, string>();
+const readMarkerCache = new Map<string, string>();
 let listingsCache: { data: Listing[]; fetchedAt: number } | null = null;
 
 function formatFirebaseStoreError(err: unknown): Error {
@@ -502,6 +515,14 @@ export async function startOrOpenChat(input: {
     throw new Error('You cannot message yourself on your own listing.');
   }
 
+  const blocked = await getBlockedStatus(input.buyerId, input.sellerId);
+  if (blocked.blockedByMe) {
+    throw new Error('You blocked this user. Unblock them in Messages to chat.');
+  }
+  if (blocked.blockedByPeer) {
+    throw new Error('Unable to message this seller.');
+  }
+
   const chatId = buildDeterministicChatId(input.buyerId, input.sellerId, input.listingId);
 
   try {
@@ -671,6 +692,15 @@ export async function sendEncryptedChatMessage(
   const cleanText = plaintext.trim();
   if (!cleanText) return;
 
+  const receiverId = chat.buyer_id === senderId ? chat.seller_id : chat.buyer_id;
+  const blockedStatus = await getBlockedStatus(senderId, receiverId);
+  if (blockedStatus.blockedByMe) {
+    throw new Error('You blocked this contact. Unblock them to send messages.');
+  }
+  if (blockedStatus.blockedByPeer) {
+    throw new Error('Message cannot be delivered because this user blocked you.');
+  }
+
   const peerKey = await resolvePeerPublicKey(chat, senderId);
   if (!peerKey) {
     throw new Error(
@@ -703,6 +733,7 @@ export async function sendEncryptedChatMessage(
   };
 
   // Atomic multi-path RTDB write: message + both participants' chat previews in 1 round-trip
+  // Atomic multi-path RTDB write: message + both participants' previews + unread badge in 1 round-trip
   const updates: Record<string, unknown> = {
     [`chat_messages/${chat.id}/${msgRef.key}`]: msgPayload,
     [`user_chats/${chat.buyer_id}/${chat.id}/last_message_ct`]: encrypted.ciphertext,
@@ -717,8 +748,134 @@ export async function sendEncryptedChatMessage(
     [`user_chats/${chat.seller_id}/${chat.id}/last_message_sender`]: senderId,
     [`user_chats/${chat.seller_id}/${chat.id}/updated_at`]: createdAt,
     [`user_chats/${chat.seller_id}/${chat.id}/participant_keys/${senderId}`]: myKeyInfo,
+    [`user_chats/${senderId}/${chat.id}/last_message_ct`]: encrypted.ciphertext,
+    [`user_chats/${senderId}/${chat.id}/last_message_iv`]: encrypted.iv,
+    [`user_chats/${senderId}/${chat.id}/last_message_sha256`]: encrypted.sha256,
+    [`user_chats/${senderId}/${chat.id}/last_message_sender`]: senderId,
+    [`user_chats/${senderId}/${chat.id}/updated_at`]: createdAt,
+    [`user_chats/${senderId}/${chat.id}/unread_count`]: 0,
+    [`user_chats/${senderId}/${chat.id}/participant_keys/${senderId}`]: myKeyInfo,
+    [`user_chats/${receiverId}/${chat.id}/last_message_ct`]: encrypted.ciphertext,
+    [`user_chats/${receiverId}/${chat.id}/last_message_iv`]: encrypted.iv,
+    [`user_chats/${receiverId}/${chat.id}/last_message_sha256`]: encrypted.sha256,
+    [`user_chats/${receiverId}/${chat.id}/last_message_sender`]: senderId,
+    [`user_chats/${receiverId}/${chat.id}/updated_at`]: createdAt,
+    [`user_chats/${receiverId}/${chat.id}/unread_count`]: increment(1),
+    [`user_chats/${receiverId}/${chat.id}/participant_keys/${senderId}`]: myKeyInfo,
+    [`chat_meta/${chat.id}/receipts/${senderId}/delivered_at`]: createdAt,
+    [`chat_meta/${chat.id}/receipts/${senderId}/read_at`]: createdAt,
   };
 
+  try {
+    await update(ref(rtdb), updates);
+  } catch (err) {
+    throw formatFirebaseStoreError(err);
+  }
+}
+
+export function subscribeToChatMeta(
+  chatId: string,
+  onMeta: (meta: ChatMeta) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  return onValue(
+    ref(rtdb, `chat_meta/${chatId}`),
+    (snap) => {
+      const val = snap.val() as ChatMeta | null;
+      onMeta(val || {});
+    },
+    (err) => {
+      onError(formatFirebaseStoreError(err));
+    }
+  );
+}
+
+export async function markChatDelivered(chat: ChatItem, myUid: string): Promise<void> {
+  if (!chat.last_message_sender || chat.last_message_sender === myUid) return;
+  const markerKey = `${chat.id}:${myUid}`;
+  if (deliveredMarkerCache.get(markerKey) === chat.updated_at) return;
+  deliveredMarkerCache.set(markerKey, chat.updated_at);
+
+  const now = new Date().toISOString();
+  try {
+    await update(ref(rtdb, `chat_meta/${chat.id}/receipts/${myUid}`), {
+      delivered_at: now,
+    });
+  } catch {
+    // Non-blocking delivery receipt
+  }
+}
+
+export async function markChatRead(chat: ChatItem, myUid: string): Promise<void> {
+  const markerKey = `${chat.id}:${myUid}`;
+  const hasUnread = (chat.unread_count || 0) > 0;
+  const needsReceipt = chat.last_message_sender && chat.last_message_sender !== myUid;
+  if (!hasUnread && (!needsReceipt || readMarkerCache.get(markerKey) === chat.updated_at)) {
+    return;
+  }
+  readMarkerCache.set(markerKey, chat.updated_at);
+
+  const now = new Date().toISOString();
+  try {
+    await update(ref(rtdb), {
+      [`chat_meta/${chat.id}/receipts/${myUid}/delivered_at`]: now,
+      [`chat_meta/${chat.id}/receipts/${myUid}/read_at`]: now,
+      [`user_chats/${myUid}/${chat.id}/unread_count`]: 0,
+    });
+  } catch {
+    // Non-blocking read receipt
+  }
+}
+
+export async function getBlockedStatus(
+  myUid: string,
+  peerId: string
+): Promise<{ blockedByMe: boolean; blockedByPeer: boolean }> {
+  try {
+    const [byMeSnap, byPeerSnap] = await Promise.all([
+      get(ref(rtdb, `blocked_users/${myUid}/${peerId}`)),
+      get(ref(rtdb, `blocked_users/${peerId}/${myUid}`)),
+    ]);
+    return {
+      blockedByMe: Boolean(byMeSnap.exists() && byMeSnap.val()),
+      blockedByPeer: Boolean(byPeerSnap.exists() && byPeerSnap.val()),
+    };
+  } catch {
+    return { blockedByMe: false, blockedByPeer: false };
+  }
+}
+
+export async function blockChatUser(
+  myUid: string,
+  peerId: string,
+  chatId?: string
+): Promise<void> {
+  assertFirebaseReady();
+  const updates: Record<string, unknown> = {
+    [`blocked_users/${myUid}/${peerId}`]: true,
+  };
+  if (chatId) {
+    updates[`chat_meta/${chatId}/blocked_by/${myUid}`] = true;
+  }
+  try {
+    await update(ref(rtdb), updates);
+  } catch (err) {
+    throw formatFirebaseStoreError(err);
+  }
+}
+
+export async function unblockChatUser(
+  myUid: string,
+  peerId: string,
+  chatId?: string
+): Promise<void> {
+  assertFirebaseReady();
+  const updates: Record<string, unknown> = {
+    [`blocked_users/${myUid}/${peerId}`]: null,
+  };
+  if (chatId) {
+    updates[`chat_meta/${chatId}/blocked_by/${myUid}`] = null;
+  }
   try {
     await update(ref(rtdb), updates);
   } catch (err) {
