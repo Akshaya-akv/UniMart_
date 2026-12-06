@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
+import { CampusTeaserPlayer } from '@/components/landing/CampusTeaserPlayer';
 import {
   ArrowRight,
   BookOpen,
@@ -8,47 +8,14 @@ import {
   KeyRound,
   Lock,
   MessageSquare,
-  Pause,
   Play,
-  RotateCcw,
   ShieldCheck,
-  Sparkles,
   Tag,
   Zap,
 } from 'lucide-react';
 
 export default function Landing() {
   const { session } = useAuth();
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [isPlaying, setIsPlaying] = useState(true);
-
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
-    // Slightly slower playback extends the teaser rhythm
-    video.playbackRate = 0.72;
-  }, []);
-
-  const togglePlay = () => {
-    const video = videoRef.current;
-    if (!video) return;
-    if (video.paused) {
-      void video.play();
-      setIsPlaying(true);
-    } else {
-      video.pause();
-      setIsPlaying(false);
-    }
-  };
-
-  const restartVideo = () => {
-    const video = videoRef.current;
-    if (!video) return;
-    video.currentTime = 0;
-    video.playbackRate = 0.72;
-    void video.play();
-    setIsPlaying(true);
-  };
 
   const ctaHref = session ? '/' : '/login';
   const ctaLabel = session ? 'Open Marketplace' : 'Sign In with Campus Mail';
@@ -160,69 +127,18 @@ export default function Landing() {
           </div>
         </section>
 
-        {/* Teaser Video Showcase */}
+        {/* Teaser Walkthrough Showcase */}
         <section id="teaser" className="space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-            <div>
-              <span className="font-mono text-[11px] uppercase tracking-widest text-emerald-400">
-                Platform Walkthrough
-              </span>
-              <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-white mt-1">
-                Built for fast campus hand-offs
-              </h2>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={togglePlay}
-                className="luxury-pill px-3 py-1.5 rounded-xl text-xs text-zinc-300 hover:text-white inline-flex items-center gap-1.5"
-              >
-                {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                <span>{isPlaying ? 'Pause' : 'Play'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={restartVideo}
-                className="luxury-pill px-3 py-1.5 rounded-xl text-xs text-zinc-300 hover:text-white inline-flex items-center gap-1.5"
-                title="Replay teaser"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Replay</span>
-              </button>
-            </div>
+          <div>
+            <span className="font-mono text-[11px] uppercase tracking-widest text-emerald-400">
+              Platform Walkthrough
+            </span>
+            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-white mt-1">
+              Built for fast campus hand-offs
+            </h2>
           </div>
 
-          <div className="relative group">
-            <div className="absolute -inset-1 rounded-[28px] bg-gradient-to-r from-sky-500/20 via-white/10 to-emerald-500/20 blur-2xl opacity-60 -z-10" />
-            <div className="luxury-surface rounded-[26px] p-2 sm:p-3 border border-white/[0.12] overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.85)]">
-              <div className="relative rounded-2xl overflow-hidden bg-black aspect-video">
-                <video
-                  ref={videoRef}
-                  src="/unimart-campus-exchange-teaser.webm"
-                  autoPlay
-                  loop
-                  muted
-                  playsInline
-                  onLoadedMetadata={(e) => {
-                    e.currentTarget.playbackRate = 0.72;
-                  }}
-                  onPlay={() => setIsPlaying(true)}
-                  onPause={() => setIsPlaying(false)}
-                  className="w-full h-full object-cover"
-                />
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/75 via-black/20 to-transparent flex items-end justify-between px-5 pb-4">
-                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-black/70 border border-white/[0.12] backdrop-blur-md text-[11px] font-mono text-zinc-200">
-                    <Sparkles className="w-3 h-3 text-emerald-400" />
-                    <span>UniMart Campus Exchange Teaser</span>
-                  </div>
-                  <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-mono text-zinc-300">
-                    <Lock className="w-3 h-3 text-emerald-400" />
-                    <span>Verified Peers Only</span>
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
+          <CampusTeaserPlayer />
         </section>
 
         {/* Core Features Grid */}
