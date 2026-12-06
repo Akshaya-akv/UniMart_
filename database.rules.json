@@ -20,6 +20,13 @@
         ".write": "auth != null && auth.token.email != null && auth.token.email.endsWith('@ch.students.amrita.edu') && (!data.exists() ? newData.child('user_id').val() === auth.uid : (data.child('user_id').val() === auth.uid || (newData.exists() && newData.child('user_id').val() === data.child('user_id').val())))"
       }
     },
+    "lost_and_found": {
+      ".read": "auth != null && auth.token.email != null && auth.token.email.endsWith('@ch.students.amrita.edu')",
+      ".indexOn": ["created_at", "kind", "user_id"],
+      "$itemId": {
+        ".write": "auth != null && auth.token.email != null && auth.token.email.endsWith('@ch.students.amrita.edu') && ((!data.exists() && newData.child('user_id').val() === auth.uid) || (data.exists() && data.child('user_id').val() === auth.uid && (!newData.exists() || newData.child('user_id').val() === auth.uid)))"
+      }
+    },
     "blocked_users": {
       "$uid": {
         "$peerId": {

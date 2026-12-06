@@ -3,14 +3,15 @@ import { useAuth } from '@/contexts/AuthContext';
 import { CampusTeaserPlayer } from '@/components/landing/CampusTeaserPlayer';
 import {
   ArrowRight,
+  ArrowUpRight,
   BookOpen,
   CheckCheck,
   KeyRound,
   Lock,
+  MapPin,
   MessageSquare,
   ShieldCheck,
   Tag,
-  Zap,
 } from 'lucide-react';
 
 export default function Landing() {
@@ -18,67 +19,57 @@ export default function Landing() {
 
   const ctaHref = session ? '/' : '/login';
   const ctaLabel = session ? 'Open Marketplace' : 'Sign In with Campus Mail';
+  const lostFoundHref = session ? '/lost-found' : '/login';
 
   return (
-    <div className="min-h-screen bg-[#050507] text-[#f4f4f6] font-sans antialiased selection:bg-white selection:text-black relative overflow-x-hidden">
-      {/* Ambient Background */}
+    <div className="min-h-screen bg-[#040406] text-[#f4f4f6] font-sans antialiased selection:bg-white selection:text-black relative overflow-x-hidden">
+      {/* Subtle Architectural Glows */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden -z-10 select-none">
         <div
-          className="absolute inset-0 opacity-35"
+          className="absolute inset-0 opacity-30"
           style={{
             backgroundImage:
-              'linear-gradient(to right, rgba(255, 255, 255, 0.04) 1px, transparent 1px), linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px)',
-            backgroundSize: '48px 48px',
-            maskImage: 'radial-gradient(ellipse 75% 60% at 50% 15%, #000 30%, transparent 85%)',
+              'linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px), linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px)',
+            backgroundSize: '56px 56px',
+            maskImage: 'radial-gradient(ellipse 80% 60% at 50% 10%, #000 25%, transparent 85%)',
             WebkitMaskImage:
-              'radial-gradient(ellipse 75% 60% at 50% 15%, #000 30%, transparent 85%)',
+              'radial-gradient(ellipse 80% 60% at 50% 10%, #000 25%, transparent 85%)',
           }}
         />
-        <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[780px] h-[400px] rounded-full bg-gradient-to-b from-white/[0.08] via-zinc-400/[0.02] to-transparent blur-[120px]" />
-        <div className="absolute top-[30%] -left-24 w-[520px] h-[420px] rounded-full bg-gradient-to-br from-sky-500/[0.10] via-blue-600/[0.02] to-transparent blur-[130px]" />
-        <div className="absolute top-[55%] -right-24 w-[520px] h-[420px] rounded-full bg-gradient-to-bl from-emerald-500/[0.08] via-teal-600/[0.02] to-transparent blur-[130px]" />
+        <div className="absolute -top-32 right-0 w-[640px] h-[480px] rounded-full bg-gradient-to-bl from-emerald-500/[0.10] via-sky-500/[0.04] to-transparent blur-[140px]" />
+        <div className="absolute bottom-0 -left-24 w-[520px] h-[420px] rounded-full bg-gradient-to-tr from-white/[0.05] to-transparent blur-[140px]" />
       </div>
 
-      {/* Top Glass Header */}
+      {/* Floating Minimalist Top Bar */}
       <header className="sticky top-0 z-40 w-full px-4 sm:px-8 pt-4 pb-2">
-        <div className="max-w-6xl mx-auto flex items-center justify-between h-16 px-5 sm:px-6 rounded-2xl luxury-dock">
-          <Link to="/landing" className="flex items-center gap-3 group">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-b from-white via-zinc-200 to-zinc-300 text-black flex items-center justify-center shadow-[0_0_15px_rgba(255,255,255,0.2)] transition-transform group-hover:scale-105">
-              <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24">
+        <div className="max-w-6xl mx-auto flex items-center justify-between h-14 px-4 sm:px-5 rounded-2xl luxury-dock">
+          <Link to="/landing" className="flex items-center gap-2.5 group">
+            <div className="w-7 h-7 rounded-lg bg-gradient-to-b from-white to-zinc-300 text-black flex items-center justify-center shadow-[0_0_15px_rgba(255,255,255,0.2)]">
+              <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
                 <path d="M12 2L1 21h22L12 2zm0 4.5l7.5 13H4.5L12 6.5z" />
               </svg>
             </div>
-            <div className="flex flex-col">
-              <span className="font-bold text-sm tracking-[-0.02em] text-white flex items-center gap-1.5">
-                UniMart
-                <span className="font-mono text-[9px] px-1.5 py-0.5 rounded bg-zinc-900 text-zinc-300 border border-white/[0.08] tracking-widest font-semibold">
-                  CAMPUS
-                </span>
-              </span>
-              <span className="font-mono text-[10px] text-zinc-500 -mt-0.5 hidden sm:inline-block">
-                amrita chennai exchange
-              </span>
-            </div>
+            <span className="font-bold text-sm tracking-tight text-white">UniMart</span>
+            <span className="hidden sm:inline-block font-mono text-[10px] px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400 border border-white/[0.08]">
+              AMRITA CHENNAI
+            </span>
           </Link>
 
           <nav className="hidden md:flex items-center gap-6 text-xs text-zinc-400">
-            <a href="#teaser" className="hover:text-white transition-colors">
-              Preview
+            <a href="#exchange" className="hover:text-white transition-colors">
+              Exchange
             </a>
-            <a href="#features" className="hover:text-white transition-colors">
-              Features
+            <a href="#lost-found" className="hover:text-white transition-colors">
+              Lost &amp; Found
             </a>
-            <a href="#workflow" className="hover:text-white transition-colors">
-              How It Works
-            </a>
-            <a href="#security" className="hover:text-white transition-colors">
-              E2E Security
+            <a href="#protocol" className="hover:text-white transition-colors">
+              Protocol
             </a>
           </nav>
 
           <Link
             to={ctaHref}
-            className="luxury-btn-white px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
+            className="luxury-btn-white px-4 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
           >
             <span>{session ? 'Open App' : 'Sign In'}</span>
             <ArrowRight className="w-3.5 h-3.5" />
@@ -86,189 +77,260 @@ export default function Landing() {
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-8 pt-12 sm:pt-16 pb-24 space-y-28">
-        {/* Hero Section */}
-        <section className="flex flex-col items-center text-center space-y-7 max-w-3xl mx-auto">
-          <div className="luxury-pill px-4 py-1.5 rounded-full inline-flex items-center gap-2 text-xs font-mono text-zinc-300 font-medium">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 relative">
-              <span className="absolute -inset-0.5 rounded-full bg-emerald-400/40 animate-ping" />
-            </span>
-            <span className="tracking-wide">CAMPUS PROTOCOL 2.0</span>
-            <span className="text-zinc-600">/</span>
-            <span className="text-zinc-400 font-normal">@CH.STUDENTS.AMRITA.EDU</span>
-          </div>
-
-          <h1 className="text-4xl sm:text-6xl md:text-7xl font-extrabold tracking-[-0.035em] leading-[1.04]">
-            <span className="titanium-title block">The Campus Exchange.</span>
-            <span className="titanium-sub font-normal block mt-1.5">Engineered for Trust.</span>
-          </h1>
-
-          <p className="text-sm sm:text-base text-zinc-400 max-w-xl leading-relaxed tracking-tight">
-            Buy, sell, lend, and share academic notes exclusively with verified Amrita Chennai
-            students. Real-time end-to-end encrypted messaging, zero platform fees, zero outsiders.
-          </p>
-
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-            <Link
-              to={ctaHref}
-              className="luxury-btn-white px-6 py-3 rounded-2xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2"
-            >
-              <span>{ctaLabel}</span>
-              <ArrowRight className="w-4 h-4" />
-            </Link>
-          </div>
-        </section>
-
-        {/* Teaser Walkthrough Showcase */}
-        <section id="teaser" className="space-y-5">
-          <div>
-            <span className="font-mono text-[11px] uppercase tracking-widest text-emerald-400">
-              Platform Walkthrough
-            </span>
-            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-white mt-1">
-              Built for fast campus hand-offs
-            </h2>
-          </div>
-
-          <CampusTeaserPlayer />
-        </section>
-
-        {/* Core Features Grid */}
-        <section id="features" className="space-y-8">
-          <div className="max-w-2xl">
-            <span className="font-mono text-[11px] uppercase tracking-widest text-zinc-400">
-              Core Capabilities
-            </span>
-            <h2 className="text-2xl sm:text-4xl font-bold tracking-tight text-white mt-1">
-              Everything a semester requires, in one place.
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            <div className="luxury-surface rounded-3xl p-6 sm:p-7 space-y-3 border border-white/[0.08]">
-              <div className="w-10 h-10 rounded-xl luxury-inset-sm flex items-center justify-center text-emerald-400">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
-              <h3 className="text-base font-semibold text-white">Institutional OTP Gate</h3>
-              <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-                Strictly restricted to <span className="font-mono text-zinc-200">@ch.students.amrita.edu</span>{' '}
-                accounts with 6-digit email OTP verification at registration.
-              </p>
+      <main className="max-w-6xl mx-auto px-4 sm:px-8 pt-10 sm:pt-14 pb-24 space-y-24">
+        {/* Asymmetric Split Hero */}
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-8 items-center">
+          {/* Left Editorial Column */}
+          <div className="lg:col-span-5 space-y-6 text-left">
+            <div className="luxury-pill px-3.5 py-1.5 rounded-full inline-flex items-center gap-2 text-[11px] font-mono text-zinc-300">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 relative">
+                <span className="absolute -inset-0.5 rounded-full bg-emerald-400/40 animate-ping" />
+              </span>
+              <span>@CH.STUDENTS.AMRITA.EDU</span>
             </div>
 
-            <div className="luxury-surface rounded-3xl p-6 sm:p-7 space-y-3 border border-white/[0.08]">
-              <div className="w-10 h-10 rounded-xl luxury-inset-sm flex items-center justify-center text-sky-400">
-                <MessageSquare className="w-5 h-5" />
-              </div>
-              <h3 className="text-base font-semibold text-white">E2E Encrypted Peer Chat</h3>
-              <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-                On-device ECDH P-256 + AES-256-GCM encryption with SHA-256 integrity checks,
-                delivery/read ticks, user blocking, and cross-device encrypted key sync.
-              </p>
-            </div>
+            <h1 className="text-4xl sm:text-5xl xl:text-6xl font-extrabold tracking-[-0.035em] leading-[1.04]">
+              <span className="titanium-title block">Campus Exchange.</span>
+              <span className="titanium-sub font-normal block mt-1">Zero Outsiders.</span>
+            </h1>
 
-            <div className="luxury-surface rounded-3xl p-6 sm:p-7 space-y-3 border border-white/[0.08]">
-              <div className="w-10 h-10 rounded-xl luxury-inset-sm flex items-center justify-center text-amber-400">
-                <Tag className="w-5 h-5" />
-              </div>
-              <h3 className="text-base font-semibold text-white">Sell, Lend, or Give Free</h3>
-              <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-                Real student-posted listings for calculators, lab kits, textbooks, and hostel gear—no
-                mock items, no middleman fees, and owner-only listing controls.
-              </p>
-            </div>
-
-            <div className="luxury-surface rounded-3xl p-6 sm:p-7 space-y-3 border border-white/[0.08]">
-              <div className="w-10 h-10 rounded-xl luxury-inset-sm flex items-center justify-center text-purple-400">
-                <BookOpen className="w-5 h-5" />
-              </div>
-              <h3 className="text-base font-semibold text-white">Academic Notes Hub</h3>
-              <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-                Discover and share course-coded lecture notes, lab manuals, and exam prep resources
-                ranked by student upvotes.
-              </p>
-            </div>
-          </div>
-        </section>
-
-        {/* How It Works (3-Step Flow) */}
-        <section id="workflow" className="space-y-8">
-          <div className="max-w-2xl">
-            <span className="font-mono text-[11px] uppercase tracking-widest text-zinc-400">
-              How It Works
-            </span>
-            <h2 className="text-2xl sm:text-4xl font-bold tracking-tight text-white mt-1">
-              From sign-up to campus meetup in minutes.
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {[
-              {
-                step: '01',
-                icon: KeyRound,
-                title: 'Verify Your Campus ID',
-                desc: 'Register with your institutional email and confirm the 6-digit OTP sent to your inbox.',
-              },
-              {
-                step: '02',
-                icon: Zap,
-                title: 'Browse or List Gear',
-                desc: 'Search by course code or category, save items to your wishlist, or post a listing in seconds.',
-              },
-              {
-                step: '03',
-                icon: CheckCheck,
-                title: 'Chat Securely & Meet',
-                desc: 'Coordinate directly over E2E encrypted chat with live notifications and read receipts.',
-              },
-            ].map((item) => {
-              const Icon = item.icon;
-              return (
-                <div
-                  key={item.step}
-                  className="luxury-surface rounded-3xl p-6 space-y-4 border border-white/[0.08]"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-xs text-zinc-500">{item.step}</span>
-                    <div className="w-9 h-9 rounded-xl luxury-inset-sm flex items-center justify-center text-white">
-                      <Icon className="w-4 h-4" />
-                    </div>
-                  </div>
-                  <h3 className="text-base font-semibold text-white">{item.title}</h3>
-                  <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">{item.desc}</p>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Security Strip */}
-        <section
-          id="security"
-          className="luxury-surface rounded-3xl p-7 sm:p-10 border border-white/[0.1] flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6"
-        >
-          <div className="space-y-2.5 max-w-2xl">
-            <div className="inline-flex items-center gap-2 text-xs font-mono text-emerald-400">
-              <Lock className="w-3.5 h-3.5" />
-              <span>ZERO-KNOWLEDGE ARCHITECTURE</span>
-            </div>
-            <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-              Your messages stay between you and your campus peer—across every device.
-            </h2>
-            <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-              Private ECDH keys are generated on-device and backed up with PBKDF2-SHA256 +
-              AES-256-GCM wrapping so you can sign in on any phone or laptop without exposing
-              plaintext keys.
+            <p className="text-sm sm:text-base text-zinc-400 leading-relaxed max-w-md">
+              Trade gear, share course notes, recover lost campus items, and chat end-to-end
+              encrypted—exclusively for verified Amrita Chennai students.
             </p>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <Link
+                to={ctaHref}
+                className="luxury-btn-white px-6 py-3 rounded-2xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2"
+              >
+                <span>{ctaLabel}</span>
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+              <Link
+                to={lostFoundHref}
+                className="luxury-pill px-5 py-3 rounded-2xl text-xs sm:text-sm font-medium text-zinc-200 hover:text-white inline-flex items-center gap-2"
+              >
+                <MapPin className="w-3.5 h-3.5 text-amber-400" />
+                <span>Lost &amp; Found</span>
+              </Link>
+            </div>
+
+            <div className="pt-4 border-t border-white/[0.08] grid grid-cols-3 gap-4 max-w-md">
+              <div>
+                <p className="text-sm font-bold text-white font-mono">6-Digit</p>
+                <p className="text-[11px] text-zinc-500">Email OTP Gate</p>
+              </div>
+              <div>
+                <p className="text-sm font-bold text-white font-mono">ECDH P-256</p>
+                <p className="text-[11px] text-zinc-500">E2E Encrypted</p>
+              </div>
+              <div>
+                <p className="text-sm font-bold text-white font-mono">₹0 Fees</p>
+                <p className="text-[11px] text-zinc-500">Peer-to-Peer</p>
+              </div>
+            </div>
           </div>
-          <Link
-            to={ctaHref}
-            className="luxury-btn-white px-6 py-3.5 rounded-2xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 shrink-0"
-          >
-            <span>{ctaLabel}</span>
-            <ArrowRight className="w-4 h-4" />
-          </Link>
+
+          {/* Right Live Walkthrough Stage */}
+          <div className="lg:col-span-7">
+            <CampusTeaserPlayer />
+          </div>
+        </section>
+
+        {/* 3-Column Bento Architecture (with Dedicated Lost & Found Column) */}
+        <section id="exchange" className="space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div>
+              <span className="font-mono text-[11px] uppercase tracking-widest text-emerald-400">
+                Unified Campus Grid
+              </span>
+              <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-white mt-1">
+                Three pillars built for daily student life
+              </h2>
+            </div>
+            <span className="font-mono text-xs text-zinc-500">
+              Real-time Firebase RTDB · Verified .edu only
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            {/* Column 1: Marketplace & Notes */}
+            <div className="luxury-surface rounded-3xl p-6 border border-white/[0.08] flex flex-col justify-between space-y-6">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <div className="w-10 h-10 rounded-xl luxury-inset-sm flex items-center justify-center text-emerald-400">
+                    <Tag className="w-5 h-5" />
+                  </div>
+                  <span className="font-mono text-[10px] px-2.5 py-1 rounded-full bg-white/[0.05] text-zinc-400">
+                    SELL · LEND · FREE
+                  </span>
+                </div>
+                <div>
+                  <h3 className="text-lg font-semibold text-white">Marketplace &amp; Notes</h3>
+                  <p className="text-xs sm:text-sm text-zinc-400 mt-1.5 leading-relaxed">
+                    List textbooks, calculators, and lab hardware with zero markups, or upvote
+                    course-coded lecture notes in the Notes Hub.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-2">
+                <div className="rounded-2xl bg-black/40 border border-white/[0.07] p-3 flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <BookOpen className="w-4 h-4 text-purple-400" />
+                    <span className="text-xs font-medium text-zinc-200">CS201 Notes &amp; PYQs</span>
+                  </div>
+                  <span className="font-mono text-[10px] text-emerald-400">Upvoted</span>
+                </div>
+                <div className="rounded-2xl bg-black/40 border border-white/[0.07] p-3 flex items-center justify-between">
+                  <span className="text-xs font-medium text-zinc-200">Real Student Listings</span>
+                  <span className="font-mono text-[10px] text-zinc-400">Owner Controls</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Column 2: Dedicated Lost & Found Column */}
+            <div
+              id="lost-found"
+              className="relative rounded-3xl p-6 border border-amber-400/25 bg-gradient-to-b from-amber-500/[0.07] via-[#0b0c10] to-[#08090c] flex flex-col justify-between space-y-6 shadow-[0_0_40px_rgba(251,191,36,0.06)]"
+            >
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <div className="w-10 h-10 rounded-xl bg-amber-400/15 border border-amber-400/30 flex items-center justify-center text-amber-300">
+                    <MapPin className="w-5 h-5" />
+                  </div>
+                  <span className="font-mono text-[10px] px-2.5 py-1 rounded-full bg-amber-400/15 text-amber-300 border border-amber-400/30">
+                    CAMPUS RECOVERY
+                  </span>
+                </div>
+                <div>
+                  <h3 className="text-lg font-semibold text-white">Lost &amp; Found Desk</h3>
+                  <p className="text-xs sm:text-sm text-zinc-300/90 mt-1.5 leading-relaxed">
+                    Misplaced your ID card, AirPods, or lab manual? Post a Lost or Found alert
+                    with the exact campus block and message the finder directly.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                <div className="rounded-2xl bg-black/50 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="text-[9px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300">
+                      LOST
+                    </span>
+                    <p className="text-xs font-medium text-white truncate mt-1">
+                      Amrita Student ID Card
+                    </p>
+                  </div>
+                  <span className="text-[10px] font-mono text-zinc-400 shrink-0">Library</span>
+                </div>
+
+                <div className="rounded-2xl bg-black/50 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="text-[9px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-300">
+                      FOUND
+                    </span>
+                    <p className="text-xs font-medium text-white truncate mt-1">
+                      Casio Scientific Calculator
+                    </p>
+                  </div>
+                  <span className="text-[10px] font-mono text-zinc-400 shrink-0">AB-1 Lab</span>
+                </div>
+
+                <Link
+                  to={lostFoundHref}
+                  className="w-full py-2.5 rounded-xl bg-white text-black text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-zinc-200 transition-colors mt-1"
+                >
+                  <span>Open Lost &amp; Found</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
+            </div>
+
+            {/* Column 3: E2E Encrypted Messaging */}
+            <div className="luxury-surface rounded-3xl p-6 border border-white/[0.08] flex flex-col justify-between space-y-6">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <div className="w-10 h-10 rounded-xl luxury-inset-sm flex items-center justify-center text-sky-400">
+                    <MessageSquare className="w-5 h-5" />
+                  </div>
+                  <span className="font-mono text-[10px] px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
+                    AES-256-GCM
+                  </span>
+                </div>
+                <div>
+                  <h3 className="text-lg font-semibold text-white">E2E Encrypted Chat</h3>
+                  <p className="text-xs sm:text-sm text-zinc-400 mt-1.5 leading-relaxed">
+                    On-device ECDH P-256 keys with password-wrapped cross-device sync, live
+                    delivery/read ticks, notification bell, and instant user blocking.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-2">
+                <div className="rounded-2xl bg-black/40 border border-white/[0.07] p-3 flex items-center justify-between">
+                  <span className="text-xs font-medium text-zinc-200 inline-flex items-center gap-2">
+                    <Lock className="w-3.5 h-3.5 text-emerald-400" />
+                    Cross-device key sync
+                  </span>
+                  <CheckCheck className="w-4 h-4 text-sky-400" />
+                </div>
+                <div className="rounded-2xl bg-black/40 border border-white/[0.07] p-3 flex items-center justify-between">
+                  <span className="text-xs font-medium text-zinc-200 inline-flex items-center gap-2">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                    SHA-256 integrity verified
+                  </span>
+                  <span className="font-mono text-[10px] text-zinc-400">On-Device</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Clean Horizontal Protocol Strip */}
+        <section
+          id="protocol"
+          className="luxury-surface rounded-3xl p-6 sm:p-8 border border-white/[0.08] grid grid-cols-1 md:grid-cols-3 gap-6 items-center"
+        >
+          <div className="flex items-start gap-3.5">
+            <div className="w-9 h-9 rounded-xl luxury-inset-sm flex items-center justify-center text-white shrink-0">
+              <KeyRound className="w-4 h-4" />
+            </div>
+            <div>
+              <p className="font-mono text-[10px] text-zinc-500">01 · VERIFY</p>
+              <p className="text-sm font-semibold text-white">6-Digit Campus OTP</p>
+              <p className="text-xs text-zinc-400 mt-0.5">
+                Only `@ch.students.amrita.edu` emails can register.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-3.5">
+            <div className="w-9 h-9 rounded-xl luxury-inset-sm flex items-center justify-center text-amber-300 shrink-0">
+              <MapPin className="w-4 h-4" />
+            </div>
+            <div>
+              <p className="font-mono text-[10px] text-zinc-500">02 · EXCHANGE OR RECOVER</p>
+              <p className="text-sm font-semibold text-white">List Gear or Lost Items</p>
+              <p className="text-xs text-zinc-400 mt-0.5">
+                Post items for sale, lending, notes, or campus Lost &amp; Found.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-3.5">
+            <div className="w-9 h-9 rounded-xl luxury-inset-sm flex items-center justify-center text-emerald-400 shrink-0">
+              <Lock className="w-4 h-4" />
+            </div>
+            <div>
+              <p className="font-mono text-[10px] text-zinc-500">03 · MEET SAFELY</p>
+              <p className="text-sm font-semibold text-white">Encrypted Hand-Offs</p>
+              <p className="text-xs text-zinc-400 mt-0.5">
+                Coordinate on campus with full E2E privacy on any device.
+              </p>
+            </div>
+          </div>
         </section>
       </main>
 
@@ -276,7 +338,7 @@ export default function Landing() {
       <footer className="border-t border-white/[0.06] py-8 px-4 sm:px-8">
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-zinc-500 font-mono">
           <span>UniMart (CampMart) · Amrita Chennai Campus Exchange</span>
-          <span>ECDH P-256 · AES-256-GCM · Firebase RTDB</span>
+          <span>ECDH P-256 · AES-256-GCM · Lost &amp; Found · Firebase RTDB</span>
         </div>
       </footer>
     </div>

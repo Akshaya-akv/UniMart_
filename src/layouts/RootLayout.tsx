@@ -7,6 +7,7 @@ import {
   FileText, 
   Plus, 
   Heart, 
+  MapPin,
   MessageSquare, 
   User, 
   LogOut 
@@ -85,6 +86,7 @@ export const RootLayout = () => {
     { name: 'Browse', path: '/', icon: Compass },
     { name: 'Search', path: '/search', icon: Search },
     { name: 'Notes Hub', path: '/notes', icon: FileText },
+    { name: 'Lost & Found', path: '/lost-found', icon: MapPin },
     { name: 'Messages', path: '/chats', icon: MessageSquare },
     { name: 'Saved', path: '/saved', icon: Heart },
   ];
@@ -365,6 +367,7 @@ export const RootLayout = () => {
           <div className="flex items-center gap-6 font-medium text-zinc-400">
             <Link to="/search" className="hover:text-white transition-colors">Catalog</Link>
             <Link to="/notes" className="hover:text-white transition-colors">Academic Notes</Link>
+            <Link to="/lost-found" className="hover:text-white transition-colors">Lost &amp; Found</Link>
             <Link to="/saved" className="hover:text-white transition-colors">Wishlist</Link>
             <span className="font-mono text-zinc-600 text-[11px]">© {new Date().getFullYear()} UniMart Studio</span>
           </div>

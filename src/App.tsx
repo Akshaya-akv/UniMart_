@@ -15,6 +15,7 @@ import Login from './pages/Login';
 import ListingDetails from './pages/ListingDetails';
 import Saved from './pages/Saved';
 import Notes from './pages/Notes';
+import LostAndFound from './pages/LostAndFound';
 
 // Gated Protected Route: Shows Landing at "/" for unauthenticated visitors, redirects other routes to /login
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
@@ -67,6 +68,7 @@ function App() {
             <Route path="listing/:id" element={<ListingDetails />} />
             <Route path="create" element={<CreateListing />} />
             <Route path="notes" element={<Notes />} />
+            <Route path="lost-found" element={<LostAndFound />} />
             <Route path="saved" element={<Saved />} />
             <Route path="chats" element={<Chats />} />
             <Route path="profile" element={<Profile />} />

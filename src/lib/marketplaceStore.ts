@@ -472,6 +472,122 @@ export async function incrementNoteDownloads(noteId: string, _currentDownloads: 
 }
 
 // ============================================================================
+// Lost & Found (RTDB: /lost_and_found/$itemId)
+// ============================================================================
+
+export type LostFoundKind = 'lost' | 'found';
+
+export interface LostFoundItem {
+  id: string;
+  user_id: string;
+  reporter_name: string;
+  kind: LostFoundKind;
+  title: string;
+  description: string;
+  location: string;
+  status: 'open' | 'resolved';
+  created_at: string;
+}
+
+export async function getLostAndFoundItems(filters?: {
+  kind?: 'all' | LostFoundKind;
+  search?: string;
+}): Promise<LostFoundItem[]> {
+  assertFirebaseReady();
+  try {
+    const q = query(ref(rtdb, 'lost_and_found'), orderByChild('created_at'), limitToLast(40));
+    const snap = await get(q);
+    let items: LostFoundItem[] = [];
+    snap.forEach((child) => {
+      if (child.key) {
+        items.push({ id: child.key, ...(child.val() as Omit<LostFoundItem, 'id'>) });
+      }
+    });
+    items.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+
+    if (filters?.kind && filters.kind !== 'all') {
+      items = items.filter((item) => item.kind === filters.kind);
+    }
+    if (filters?.search?.trim()) {
+      const term = filters.search.trim().toLowerCase();
+      items = items.filter(
+        (item) =>
+          item.title.toLowerCase().includes(term) ||
+          item.description.toLowerCase().includes(term) ||
+          item.location.toLowerCase().includes(term)
+      );
+    }
+    return items;
+  } catch (err) {
+    throw formatFirebaseStoreError(err);
+  }
+}
+
+export async function createLostFoundItem(input: {
+  user_id: string;
+  reporter_name: string;
+  kind: LostFoundKind;
+  title: string;
+  description: string;
+  location: string;
+}): Promise<LostFoundItem> {
+  assertFirebaseReady();
+  const payload: Omit<LostFoundItem, 'id'> = {
+    user_id: input.user_id,
+    reporter_name: input.reporter_name || 'Campus Student',
+    kind: input.kind,
+    title: input.title.trim(),
+    description: input.description.trim(),
+    location: input.location.trim(),
+    status: 'open',
+    created_at: new Date().toISOString(),
+  };
+
+  try {
+    const newRef = push(ref(rtdb, 'lost_and_found'));
+    if (!newRef.key) throw new Error('Failed to generate Lost & Found key.');
+    await set(newRef, payload);
+    return { id: newRef.key, ...payload };
+  } catch (err) {
+    throw formatFirebaseStoreError(err);
+  }
+}
+
+export async function toggleLostFoundResolved(
+  itemId: string,
+  userId: string,
+  nextStatus: 'open' | 'resolved'
+): Promise<void> {
+  assertFirebaseReady();
+  try {
+    const targetRef = ref(rtdb, `lost_and_found/${itemId}`);
+    const snap = await get(targetRef);
+    if (!snap.exists()) return;
+    if (snap.val()?.user_id !== userId) {
+      throw new Error('Only the reporter can update this item status.');
+    }
+    await update(targetRef, { status: nextStatus });
+  } catch (err) {
+    throw formatFirebaseStoreError(err);
+  }
+}
+
+export async function deleteLostFoundItem(itemId: string, userId: string): Promise<void> {
+  assertFirebaseReady();
+  try {
+    const targetRef = ref(rtdb, `lost_and_found/${itemId}`);
+    const snap = await get(targetRef);
+    if (!snap.exists()) return;
+    if (snap.val()?.user_id !== userId) {
+      throw new Error('Only the reporter can delete this post.');
+    }
+    await remove(targetRef);
+  } catch (err) {
+    throw formatFirebaseStoreError(err);
+  }
+}
+
+// ============================================================================
 // Real-Time E2E Encrypted Chats (RTDB)
 // Optimizations:
 // 1. Separated paths (/user_chats, /chat_meta, /chat_messages) so listing chats
