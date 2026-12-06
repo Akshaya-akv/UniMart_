@@ -1,10 +1,11 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { RootLayout } from './layouts/RootLayout';
 import { Toaster } from '@/components/ui/sonner';
 import { Loader2 } from 'lucide-react';
 
 // Pages
+import Landing from './pages/Landing';
 import Home from './pages/Home';
 import Search from './pages/Search';
 import CreateListing from './pages/CreateListing';
@@ -15,9 +16,10 @@ import ListingDetails from './pages/ListingDetails';
 import Saved from './pages/Saved';
 import Notes from './pages/Notes';
 
-// Gated Protected Route: Forces unauthenticated visitors directly to the Login page
+// Gated Protected Route: Shows Landing at "/" for unauthenticated visitors, redirects other routes to /login
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   const { session, loading } = useAuth();
+  const { pathname } = useLocation();
 
   if (loading) {
     return (
@@ -36,6 +38,9 @@ const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   }
 
   if (!session) {
+    if (pathname === '/') {
+      return <Landing />;
+    }
     return <Navigate to="/login" replace />;
   }
 
@@ -47,7 +52,8 @@ function App() {
     <AuthProvider>
       <BrowserRouter>
         <Routes>
-          {/* Public Authentication Portal - Shown First to All Visitors */}
+          {/* Public Landing & Authentication Portal */}
+          <Route path="/landing" element={<Landing />} />
           <Route path="/login" element={<Login />} />
 
           {/* Gated Application - Entire Platform Accessible Only After Login */}
