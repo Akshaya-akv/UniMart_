@@ -8,7 +8,6 @@ import {
   KeyRound,
   Lock,
   MessageSquare,
-  Play,
   ShieldCheck,
   Tag,
   Zap,
@@ -117,13 +116,6 @@ export default function Landing() {
               <span>{ctaLabel}</span>
               <ArrowRight className="w-4 h-4" />
             </Link>
-            <a
-              href="#teaser"
-              className="luxury-pill px-6 py-3 rounded-2xl text-xs sm:text-sm font-medium text-zinc-200 hover:text-white inline-flex items-center gap-2"
-            >
-              <Play className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Watch Campus Teaser</span>
-            </a>
           </div>
         </section>
 
